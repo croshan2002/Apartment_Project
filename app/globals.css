@@ -1068,13 +1068,8 @@ html[data-theme='dark'] .theme-toggle .moon {
   color: var(--bg);
   border-color: var(--ink);
 }
-@media (max-width: 760px) {
-  .viz__sub {
-    display: none;
-  }
-  .viz__hover {
-    bottom: calc(1rem + 134px);
-  }
+/* icons only once the labelled buttons would run into the arrow pad */
+@media (max-width: 1100px) {
   .viz__tools {
     gap: 6px;
   }
@@ -1093,6 +1088,18 @@ html[data-theme='dark'] .theme-toggle .moon {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+@media (max-width: 760px) {
+  .viz__sub {
+    display: none;
+  }
+  .viz__hover {
+    bottom: calc(1rem + 134px);
+  }
+  /* five round icons stacked up the left edge, clear of the arrow pad */
+  .viz__tools {
+    flex-direction: column;
+  }
   .viz__pad {
     grid-template-columns: repeat(3, 54px);
     grid-template-rows: repeat(2, 54px);
@@ -1106,6 +1113,7 @@ html[data-theme='dark'] .theme-toggle .moon {
     transform: none;
   }
   .viz__help {
+    left: calc(1rem + 56px);
     right: 1rem;
     top: auto;
     bottom: calc(1rem + 134px);

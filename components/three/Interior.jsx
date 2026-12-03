@@ -876,7 +876,7 @@ function Window({ w, i, night }) {
   const pos = w.axis === 'x' ? [c, w.y0 + h / 2, w.at + off] : [w.at + off, w.y0 + h / 2, c]
   const rotY = w.axis === 'x' ? (w.inward > 0 ? 0 : Math.PI) : w.inward > 0 ? Math.PI / 2 : -Math.PI / 2
   const win = useClickable(`win-${i}`, (o) => (o ? 'Close the window' : 'Open the window'))
-  const cur = useClickable(`cur-${i}`, (o) => (o ? 'Open the curtains' : 'Close the curtains'))
+  const cur = useClickable(`cur-${i}`, (o) => (o ? 'Uncover the window (open the screen)' : 'Cover the window (close the screen)'))
   // a different slice of the view through each window
   const map = useMemo(() => {
     const t = view(night).clone()
@@ -1187,6 +1187,13 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   const closeBtn = useRef()
   const coarse = useCoarsePointer()
 
+  const nWin = layout.windows.length
+  const screens = Array.from({ length: nWin }, (_, i) => open[`cur-${i}`]).every(Boolean)
+  const windowsOpen = Array.from({ length: nWin }, (_, i) => open[`win-${i}`]).every(Boolean)
+  const setAll = useCallback(
+    (kind, v) => setOpen((o) => Array.from({ length: nWin }, (_, i) => `${kind}-${i}`).reduce((m, k) => ({ ...m, [k]: v }), { ...o })),
+    [nWin],
+  )
   const pulse = useCallback(() => {
     shadowUntil.current = performance.now() + 1600
   }, [])
@@ -1407,7 +1414,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
             <p>
               <b>Walk around inside.</b> Use the arrow buttons to walk and turn: tap for one step, hold to keep going. You can also drag to look around.
             </p>
-            <p>Click doors, wardrobes, cabinets, the fridge, windows, curtains or the TV to open them or switch them on.</p>
+            <p>Click doors, wardrobes, cabinets, the fridge, windows, window screens or the TV to open them or switch them on.</p>
             <button className="link" onClick={() => setHelp(false)}>
               Got it
             </button>
@@ -1443,6 +1450,12 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
           </button>
           <button className="viz__tool" aria-pressed={panel === 'lights'} onClick={() => setPanel((p) => (p === 'lights' ? null : 'lights'))}>
             <span aria-hidden="true">💡</span> <span className="viz__tooltext">Lights</span>
+          </button>
+          <button className="viz__tool" aria-pressed={screens} title="Cover or uncover every window with its screen" onClick={() => setAll('cur', !screens)}>
+            <span aria-hidden="true">🪟</span> <span className="viz__tooltext">{screens ? 'Uncover' : 'Cover'} screens</span>
+          </button>
+          <button className="viz__tool" aria-pressed={windowsOpen} title="Open or close every window" onClick={() => setAll('win', !windowsOpen)}>
+            <span aria-hidden="true">🌬️</span> <span className="viz__tooltext">{windowsOpen ? 'Close' : 'Open'} windows</span>
           </button>
           <button className="viz__tool" aria-pressed={hd} title="Softer, more realistic shadows. Turn off if it feels slow." onClick={() => setHd((v) => !v)}>
             <span aria-hidden="true">✨</span> <span className="viz__tooltext">HD</span>
