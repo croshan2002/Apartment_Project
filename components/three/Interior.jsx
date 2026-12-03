@@ -13,7 +13,7 @@ import { prefersReducedMotion } from '@/lib/store'
 /*
   Visualize V2: a first-person walk through one flat.
   Drag to look, WASD / arrow keys or tap the floor to walk, pick a room to go there.
-  Doors, wardrobes, kitchen cabinets, the shoe cupboard and the fridge open with a click;
+  Doors, wardrobes, kitchen cabinets, the shoe cupboard, the fridge, windows and curtains open with a click;
   the TV turns on.
 */
 
@@ -780,31 +780,103 @@ function Shell({ layout, onFloor }) {
         )
       })}
       {layout.windows.map((w, i) => (
-        <Window key={i} w={w} night={night} />
+        <Window key={i} i={i} w={w} night={night} />
       ))}
     </group>
   )
 }
 
-function Curtain({ x, h, c = '#e9e1d3' }) {
+/* curtains on one side of a window: bunched at the side when open, drawn across when closed.
+   They sway a little when the window is open. */
+function Curtain({ side, len, h, closed, breeze, handlers, c = '#e9e1d3' }) {
+  const g = useRef()
+  const k = useRef(closed ? 1 : 0)
   const f = fabric()
+  const bunch = 0.34
+  const cover = len / 2 + 0.15
+  useFrame((st, dt) => {
+    if (!g.current) return
+    k.current = THREE.MathUtils.lerp(k.current, closed ? 1 : 0, ease(4, dt))
+    const w = THREE.MathUtils.lerp(bunch, cover, k.current)
+    const x = THREE.MathUtils.lerp(len / 2 + 0.2, len / 2 + 0.15 - w / 2, k.current)
+    g.current.position.x = side * x
+    g.current.scale.x = w / bunch
+    const t = st.clock.elapsedTime
+    g.current.rotation.x = breeze ? 0.035 + Math.sin(t * 1.7 + side) * 0.03 + Math.sin(t * 3.1) * 0.012 : 0
+  })
   return (
-    <group position={[x, 0, 0.12]}>
+    <group ref={g} position={[side * (len / 2 + 0.2), 0, 0.12]}>
       {[-0.12, -0.04, 0.04, 0.12].map((dx, i) => (
-        <B key={i} p={[dx, -h / 2, i % 2 ? 0.02 : -0.01]} s={[0.1, h, 0.03]} c={c} r={1} map={f} />
+        <mesh key={i} position={[dx, -h / 2, i % 2 ? 0.02 : -0.01]} castShadow receiveShadow {...handlers}>
+          <boxGeometry args={[0.1, h, 0.03]} />
+          <meshStandardMaterial color={c} roughness={1} map={f} />
+        </mesh>
       ))}
     </group>
   )
 }
 
-function Window({ w, night }) {
+const glassMat = new THREE.MeshStandardMaterial({
+  color: '#d4e8f2',
+  transparent: true,
+  opacity: 0.22,
+  roughness: 0.05,
+  metalness: 0.2,
+  envMapIntensity: 1.5,
+  depthWrite: false,
+})
+const sashMat = new THREE.MeshStandardMaterial({ color: '#eceae4', roughness: 0.45 })
+const latchMat = new THREE.MeshStandardMaterial({ color: '#9aa0a8', roughness: 0.3, metalness: 0.8 })
+
+/* one glass casement: hinged on its outer edge, swings into the room */
+function Sash({ x, s, w, h, open, handlers }) {
+  const g = useRef()
+  const f = 0.045
+  useFrame((_, dt) => {
+    if (!g.current) return
+    g.current.rotation.y = THREE.MathUtils.lerp(g.current.rotation.y, open ? -s * 1.2 : 0, ease(5, dt))
+  })
+  return (
+    <group position={[x, 0, 0.03]}>
+      <group ref={g}>
+        <group position={[(s * w) / 2, 0, 0]}>
+          <mesh material={glassMat} {...handlers}>
+            <boxGeometry args={[w - f, h - f, 0.006]} />
+          </mesh>
+          <mesh material={sashMat} position={[0, h / 2 - f / 2, 0]} castShadow {...handlers}>
+            <boxGeometry args={[w, f, 0.035]} />
+          </mesh>
+          <mesh material={sashMat} position={[0, -h / 2 + f / 2, 0]} castShadow {...handlers}>
+            <boxGeometry args={[w, f, 0.035]} />
+          </mesh>
+          <mesh material={sashMat} position={[-w / 2 + f / 2, 0, 0]} castShadow {...handlers}>
+            <boxGeometry args={[f, h, 0.035]} />
+          </mesh>
+          <mesh material={sashMat} position={[w / 2 - f / 2, 0, 0]} castShadow {...handlers}>
+            <boxGeometry args={[f, h, 0.035]} />
+          </mesh>
+          {/* latch on the opening edge */}
+          <mesh material={latchMat} position={[(-s * w) / 2 + s * 0.05, 0, 0.03]} {...handlers}>
+            <boxGeometry args={[0.02, 0.16, 0.025]} />
+          </mesh>
+        </group>
+      </group>
+    </group>
+  )
+}
+
+/* a window: click the glass to open or close it, click the curtains to draw them */
+function Window({ w, i, night }) {
   const len = w.b - w.a
   const h = w.y1 - w.y0
   const c = (w.a + w.b) / 2
-  const mullions = Math.max(1, Math.round(len / 0.9)) - 1
+  const panes = Math.max(1, Math.round(len / 0.9))
+  const pw = len / panes
   const off = (WALL_T / 2 + 0.004) * w.inward
   const pos = w.axis === 'x' ? [c, w.y0 + h / 2, w.at + off] : [w.at + off, w.y0 + h / 2, c]
   const rotY = w.axis === 'x' ? (w.inward > 0 ? 0 : Math.PI) : w.inward > 0 ? Math.PI / 2 : -Math.PI / 2
+  const win = useClickable(`win-${i}`, (o) => (o ? 'Close the window' : 'Open the window'))
+  const cur = useClickable(`cur-${i}`, (o) => (o ? 'Open the curtains' : 'Close the curtains'))
   // a different slice of the view through each window
   const map = useMemo(() => {
     const t = view(night).clone()
@@ -816,28 +888,35 @@ function Window({ w, night }) {
   }, [night, len, h, w.a])
   useEffect(() => () => map.dispose(), [map])
   const topY = WALL_H - 0.06 - (w.y0 + h / 2)
+  const drop = topY + h / 2 + w.y0 - 0.05
+  // panes open in pairs from the middle, each hinged on its outer edge
+  const sashes = Array.from({ length: panes }, (_, k) => {
+    const l = -len / 2 + k * pw
+    const left = panes === 1 || k % 2 === 0
+    return { x: left ? l : l + pw, s: left ? 1 : -1 }
+  })
   return (
     <group position={pos} rotation-y={rotY}>
-      <mesh>
+      <mesh {...win.handlers}>
         <planeGeometry args={[len, h]} />
         <meshBasicMaterial map={map} toneMapped={false} />
       </mesh>
-      {/* frame and mullions */}
+      {/* outer frame and sill */}
       <B p={[0, h / 2, 0.02]} s={[len + 0.08, 0.06, 0.04]} c="#e9e6df" shadow={false} />
       <B p={[0, -h / 2, 0.05]} s={[len + 0.14, 0.04, 0.12]} c="#d9d2c4" shadow={false} />
       <B p={[-len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" shadow={false} />
       <B p={[len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" shadow={false} />
-      {Array.from({ length: mullions }, (_, i) => (
-        <B key={i} p={[-len / 2 + ((i + 1) * len) / (mullions + 1), 0, 0.02]} s={[0.04, h, 0.03]} c="#e9e6df" shadow={false} />
+      {sashes.map((p, k) => (
+        <Sash key={k} x={p.x} s={p.s} w={pw - 0.01} h={h - 0.06} open={win.isOpen} handlers={win.handlers} />
       ))}
-      {/* curtain rail and curtains pulled to the sides */}
+      {/* curtain rail and curtains */}
       <group position={[0, topY, 0]}>
         <mesh position={[0, 0, 0.13]} rotation-z={Math.PI / 2}>
           <cylinderGeometry args={[0.012, 0.012, len + 0.7, 8]} />
           <meshStandardMaterial color="#8b8f95" metalness={0.8} roughness={0.3} />
         </mesh>
-        <Curtain x={-len / 2 - 0.2} h={topY + h / 2 + w.y0 - 0.05} />
-        <Curtain x={len / 2 + 0.2} h={topY + h / 2 + w.y0 - 0.05} />
+        <Curtain side={-1} len={len} h={drop} closed={cur.isOpen} breeze={win.isOpen} handlers={cur.handlers} />
+        <Curtain side={1} len={len} h={drop} closed={cur.isOpen} breeze={win.isOpen} handlers={cur.handlers} />
       </group>
     </group>
   )
@@ -1328,7 +1407,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
             <p>
               <b>Walk around inside.</b> Use the arrow buttons to walk and turn: tap for one step, hold to keep going. You can also drag to look around.
             </p>
-            <p>Click doors, wardrobes, cabinets, the fridge or the TV to open them or switch them on.</p>
+            <p>Click doors, wardrobes, cabinets, the fridge, windows, curtains or the TV to open them or switch them on.</p>
             <button className="link" onClick={() => setHelp(false)}>
               Got it
             </button>
