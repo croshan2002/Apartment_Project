@@ -271,3 +271,29 @@ export const painting = (seed) =>
     for (let x = 0; x <= W; x += 32) g.lineTo(x, H * 0.5 + Math.sin(x * 0.02 + seed) * 60)
     g.stroke()
   }, { repeat: false })
+
+/* brown stone cladding: 1.2 × 1.2 units of large-format panels (tower scale) */
+export const stone = () =>
+  make('stone', 512, 512, (g, W, H) => {
+    const r = rng(61)
+    const rows = 8
+    const cols = 4
+    const rh = H / rows
+    for (let i = 0; i < rows; i++) {
+      const off = i % 2 ? W / cols / 2 : 0
+      for (let j = -1; j < cols; j++) {
+        const k = 0.86 + r() * 0.2
+        g.fillStyle = `rgb(${112 * k},${82 * k},${68 * k})`
+        const x = j * (W / cols) + off
+        g.fillRect(x, i * rh, W / cols, rh)
+        for (let n = 0; n < 140; n++) {
+          g.fillStyle = r() < 0.5 ? `rgba(0,0,0,${r() * 0.12})` : `rgba(255,220,190,${r() * 0.08})`
+          g.fillRect(x + r() * (W / cols), i * rh + r() * rh, 1 + r() * 3, 1 + r() * 2)
+        }
+        g.fillStyle = 'rgba(30,18,12,0.35)'
+        g.fillRect(x, i * rh, 2, rh)
+      }
+      g.fillStyle = 'rgba(30,18,12,0.35)'
+      g.fillRect(0, i * rh, W, 2)
+    }
+  })

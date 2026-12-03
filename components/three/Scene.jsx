@@ -6,6 +6,7 @@ import { Environment, Lightformer } from '@react-three/drei'
 import * as THREE from 'three'
 import { PROJECT, UNITS, TYPES } from '@/lib/content'
 import { prefersReducedMotion } from '@/lib/store'
+import { crownGeometry, facadeGeometry, groundFloorGeometry, useFacadeMaterials } from './Facade'
 
 const S = 0.25 // metres → world units on the floor plate
 const FH = 0.46 // floor to floor
@@ -14,6 +15,11 @@ export const floorY = (f) => BASE + (f - 1) * FH
 const COLORS = {
   light: { available: '#2e9e6a', hold: '#e0a43a', sold: '#c9ccd1', off: '#e6e7ea', slab: '#f4f4f2', core: '#a7abb2', wall: '#1b1d22' },
   dark: { available: '#3fbf84', hold: '#f0b24a', sold: '#3b4049', off: '#25282e', slab: '#2b2f36', core: '#4a4f58', wall: '#e8eaee' },
+}
+// facade glass: reflective blue-grey, tinted by each flat's availability
+const GLASS = {
+  light: { base: '#9cc0d6', sold: '#a3b0ba', off: '#7d8b96', mix: 0.38 },
+  dark: { base: '#2c3d4c', sold: '#3a434d', off: '#1f262d', mix: 0.5 },
 }
 const ease = (k, dt) => (prefersReducedMotion ? 1 : 1 - Math.exp(-dt * k))
 
@@ -102,11 +108,14 @@ function Unit({ home, theme, match, plan, selected, onPick }) {
   )
 }
 
-function Floor({ f, homes, theme, matches, hovered, setHovered, selectedFloor, onFloor, selectedHome, onPick, plan }) {
+function Floor({ f, homes, theme, matches, hovered, setHovered, selectedFloor, onFloor, selectedHome, onPick, plan, facade, fmats }) {
   const g = useRef()
+  const skin = useRef()
+  const glass = useMemo(() => Object.fromEntries(['A', 'B', 'C', 'D'].map((k) => [k, new THREE.MeshStandardMaterial({ roughness: 0.12, metalness: 0.25, envMapIntensity: 1.6 })])), [])
+  const tint = useMemo(() => new THREE.Color(), [])
+  const byCode = useMemo(() => Object.fromEntries(homes.map((h) => [h.code, h])), [homes])
   const slabMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.8, transparent: true }), [])
   const coreMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.8, transparent: true }), [])
-  const glassMat = useMemo(() => new THREE.MeshPhysicalMaterial({ color: '#9fb6c8', transparent: true, opacity: 0.18, roughness: 0.1, depthWrite: false }), [])
   const y0 = floorY(f)
   useFrame((_, dt) => {
     const o = g.current
@@ -125,7 +134,20 @@ function Floor({ f, homes, theme, matches, hovered, setHovered, selectedFloor, o
     slabMat.opacity = coreMat.opacity = THREE.MathUtils.lerp(slabMat.opacity, fade, ease(8, dt))
     // floors above the chosen one disappear once they have lifted clear
     o.visible = !(above && o.position.y > y0 + 2.5)
-    glassMat.opacity = isSel ? 0 : 0.18 * fade
+    // the outside of the chosen floor comes away so its plan shows
+    if (skin.current) skin.current.visible = !(isSel && plan.current > 0.04)
+    const gc = GLASS[theme]
+    Object.entries(glass).forEach(([code, m]) => {
+      const h = byCode[code]
+      if (!h) return
+      const ok = matches.has(h.id)
+      if (!ok) tint.set(gc.off)
+      else if (h.status === 'sold') tint.set(gc.sold)
+      else tint.set(gc.base).lerp(new THREE.Color(c[h.status]), gc.mix)
+      if (selectedHome === h.id) tint.offsetHSL(0, 0.1, 0.12)
+      m.color.lerp(tint, ease(8, dt))
+      m.emissive.copy(m.color).multiplyScalar(theme === 'dark' && ok && h.status !== 'sold' ? 0.35 : 0.04)
+    })
   })
   return (
     <group
@@ -156,10 +178,29 @@ function Floor({ f, homes, theme, matches, hovered, setHovered, selectedFloor, o
       {homes.map((h) => (
         <Unit key={h.id} home={h} theme={theme} match={matches.has(h.id)} plan={plan} selected={selectedHome === h.id} onPick={onPick} />
       ))}
-      {/* thin glass skin, so the tower reads as a building from outside */}
-      <mesh material={glassMat} position={[0, FH / 2, 0]}>
-        <boxGeometry args={[24 * S + 0.1, FH - 0.04, 14 * S + 0.1]} />
-      </mesh>
+      {/* the building's outside: stone, a white-framed glass corner bay, balconies */}
+      <group ref={skin}>
+        <mesh geometry={facade.stone} material={fmats.stone} castShadow receiveShadow />
+        <mesh geometry={facade.white} material={fmats.white} castShadow receiveShadow />
+        <mesh geometry={facade.wood} material={fmats.wood} castShadow />
+        <mesh geometry={facade.dark} material={fmats.dark} />
+        <mesh geometry={facade.rail} material={fmats.rail} />
+        {Object.entries(facade.glass).map(([k, geo]) => (
+          <mesh key={k} geometry={geo} material={glass[k]} receiveShadow />
+        ))}
+        {f % 3 === 1 && (
+          <mesh position={[3.2, 0.13, -1.45]} castShadow>
+            <sphereGeometry args={[0.075, 10, 8]} />
+            <meshStandardMaterial color="#5f8f4e" roughness={0.9} />
+          </mesh>
+        )}
+        {f % 4 === 2 && (
+          <mesh position={[3.2, 0.11, -0.55]} castShadow>
+            <sphereGeometry args={[0.06, 10, 8]} />
+            <meshStandardMaterial color="#4f7f40" roughness={0.9} />
+          </mesh>
+        )}
+      </group>
     </group>
   )
 }
@@ -220,10 +261,32 @@ function Rig({ selectedFloor, plan, homes, labelRefs }) {
   return null
 }
 
-function Podium({ theme, open }) {
+function Tree({ at, s = 1 }) {
+  return (
+    <group position={[at[0], 0, at[1]]} scale={s}>
+      <mesh position={[0, 0.35, 0]} castShadow>
+        <cylinderGeometry args={[0.04, 0.06, 0.7, 6]} />
+        <meshStandardMaterial color="#5a4332" />
+      </mesh>
+      <mesh position={[0, 0.85, 0]} castShadow>
+        <icosahedronGeometry args={[0.42, 1]} />
+        <meshStandardMaterial color="#4f8a4a" roughness={0.9} flatShading />
+      </mesh>
+      <mesh position={[0.15, 1.15, 0.05]} castShadow>
+        <icosahedronGeometry args={[0.28, 1]} />
+        <meshStandardMaterial color="#5f9b55" roughness={0.9} flatShading />
+      </mesh>
+    </group>
+  )
+}
+
+function Podium({ theme, open, fmats }) {
   const c = COLORS[theme]
   const towerH = BASE + PROJECT.floors * FH
   const roof = useRef()
+  const ground = useMemo(() => groundFloorGeometry(BASE), [])
+  const crown = useMemo(() => crownGeometry(), [])
+  const shopMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#33414c', roughness: 0.1, metalness: 0.5, emissive: '#ffd9a0', emissiveIntensity: 0.12 }), [])
   useFrame((_, dt) => {
     if (!roof.current) return
     const y = towerH + 0.02 + (open ? 9 : 0)
@@ -232,16 +295,28 @@ function Podium({ theme, open }) {
   })
   return (
     <group>
-      <mesh position={[0, BASE / 2 - 0.03, 0]} receiveShadow castShadow>
-        <boxGeometry args={[24 * S + 1.2, BASE - 0.06, 14 * S + 1.2]} />
-        <meshStandardMaterial color={c.core} roughness={0.9} />
+      {/* ground floor: stone piers, lit shopfronts and a white canopy */}
+      <mesh geometry={ground.stone} material={fmats.stone} castShadow receiveShadow />
+      <mesh geometry={ground.white} material={fmats.white} castShadow receiveShadow />
+      <mesh geometry={ground.dark} material={fmats.dark} />
+      <mesh geometry={ground.shop} material={shopMat} />
+      {/* paved forecourt and street trees */}
+      <mesh rotation-x={-Math.PI / 2} position={[0.6, -0.008, 0.6]} receiveShadow>
+        <planeGeometry args={[9, 7]} />
+        <meshStandardMaterial color={theme === 'dark' ? '#23262b' : '#d4d2cc'} roughness={0.95} />
       </mesh>
+      <Tree at={[-3.9, 2.6]} s={1.1} />
+      <Tree at={[4.3, 2.9]} s={0.9} />
+      <Tree at={[4.4, -2.3]} s={1} />
+      <Tree at={[-4.1, -1.6]} s={0.8} />
       {/* rooftop pool and pergola */}
       <group ref={roof} position={[0, towerH + 0.02, 0]}>
         <mesh receiveShadow>
           <boxGeometry args={[24 * S + 0.12, 0.06, 14 * S + 0.12]} />
           <meshStandardMaterial color={c.slab} roughness={0.8} />
         </mesh>
+        <mesh geometry={crown.stone} material={fmats.stone} position={[0, 0.03, 0]} castShadow />
+        <mesh geometry={crown.white} material={fmats.white} position={[0, 0.03, 0]} castShadow />
         <mesh position={[-0.9, 0.05, -0.3]}>
           <boxGeometry args={[3, 0.04, 1.2]} />
           <meshStandardMaterial color="#3fb3c9" roughness={0.1} />
@@ -253,8 +328,8 @@ function Podium({ theme, open }) {
       </group>
       {/* ground: a park to the north, lake to the north-east */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
-        <planeGeometry args={[40, 40]} />
-        <meshStandardMaterial color={theme === 'dark' ? '#15181c' : '#e3e6e2'} roughness={1} />
+        <circleGeometry args={[11, 64]} />
+        <meshStandardMaterial color={theme === 'dark' ? '#15181c' : '#dfe3dc'} roughness={1} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, -4.6]}>
         <planeGeometry args={[12, 3.6]} />
@@ -270,6 +345,8 @@ function Podium({ theme, open }) {
 
 export default function Scene({ theme, homesByFloor, matches, hovered, setHovered, selectedFloor, onFloor, selectedHome, onPick, labelRefs, running }) {
   const plan = useRef(0)
+  const facade = useMemo(() => facadeGeometry(), [])
+  const fmats = useFacadeMaterials(theme)
   const selHomes = selectedFloor ? homesByFloor[selectedFloor] : UNITS
   return (
     <Canvas
@@ -287,7 +364,7 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
       <Environment resolution={64}>
         <Lightformer form="rect" intensity={2} position={[0, 8, 4]} rotation-x={Math.PI / 2} scale={[10, 4, 1]} />
       </Environment>
-      <Podium theme={theme} open={!!selectedFloor} />
+      <Podium theme={theme} open={!!selectedFloor} fmats={fmats} />
       {Array.from({ length: PROJECT.floors }, (_, i) => i + 1).map((f) => (
         <Floor
           key={f}
@@ -302,6 +379,8 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
           selectedHome={selectedHome}
           onPick={onPick}
           plan={plan}
+          facade={facade}
+          fmats={fmats}
         />
       ))}
       <Rig selectedFloor={selectedFloor} plan={plan} homes={selHomes} labelRefs={labelRefs} />

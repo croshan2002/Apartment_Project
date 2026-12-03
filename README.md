@@ -18,7 +18,7 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
 
 ## What's on the page
 
-- **The tower**: an isometric model with every flat coloured by availability (green available, amber on hold, grey sold).
+- **The tower**: an isometric model styled like a modern residential block: brown stone cladding with punched windows, a white-framed glass corner bay with wood louvers, glass-railed balconies with plants, ground-floor shops and street trees. Each flat's glass is tinted by availability (green available, amber on hold, grey sold). The facade of one floor is built once and merged into a few geometries (one per material), then reused by all 18 floors, so it stays cheap to draw.
   - **Hover a floor** and it slides out like a drawer.
   - **Click a floor** (or pick one from the list) and the floors above lift away while the camera turns from the isometric view to a straight-down plan. The flats flatten into a floor plan with walls and room partitions, and each flat gets a label with its number, type and price.
   - Tap a flat on the plan or in the list for its price, facing and status, then call to reserve it.
