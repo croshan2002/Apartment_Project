@@ -6,7 +6,6 @@ import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
 import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
-import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
 import { DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
 import { fabric, grain, marble, painting, plaster, tiled, tiles, view, woodFloor } from './textures'
 import { prefersReducedMotion } from '@/lib/store'
@@ -445,12 +444,10 @@ function Fridge({ id }) {
   const h = 1.85
   const d = 0.66
   const glow = useRef()
-  const lamp = useRef()
   const { open } = useInterior()
   useFrame((_, dt) => {
     const k = open[id] ? 1 : 0
     if (glow.current) glow.current.emissiveIntensity = THREE.MathUtils.lerp(glow.current.emissiveIntensity, k * 0.9, ease(6, dt))
-    if (lamp.current) lamp.current.intensity = THREE.MathUtils.lerp(lamp.current.intensity, k * 1.6, ease(6, dt))
   })
   const steel = '#a9b0b8'
   const t = 0.03
@@ -490,7 +487,6 @@ function Fridge({ id }) {
         <meshStandardMaterial color="#c7262f" />
       </mesh>
       <B p={[0.1, 1.7, 0]} s={[0.3, 0.12, 0.25]} c="#6db3d6" />
-      <pointLight ref={lamp} position={[0, 1.45, 0.05]} intensity={0} distance={1.6} color="#e8f4ff" />
       <Hinged id={id} label="fridge" pos={[-w / 2, 0.12, d / 2]} s={1} w={w} h={h - 0.12} t={0.05} c="#b7bec6" handle="#5d636b" amount={0.85} />
     </group>
   )
@@ -564,7 +560,6 @@ function Tv({ id }) {
   const tv = useMemo(makeTvTexture, [])
   const since = useRef(0)
   const last = useRef(-1)
-  const light = useRef()
   const led = useRef()
   const clock = useThree((s) => s.clock)
   useEffect(() => {
@@ -572,7 +567,7 @@ function Tv({ id }) {
     last.current = -1
   }, [on, clock])
   useEffect(() => () => tv.tex.dispose(), [tv])
-  useFrame(({ clock: c }, dt) => {
+  useFrame(({ clock: c }) => {
     const t = c.elapsedTime
     if (t - last.current > 1 / 20 || last.current < 0) {
       if (on || last.current < 0) {
@@ -581,7 +576,6 @@ function Tv({ id }) {
       }
       last.current = t
     }
-    if (light.current) light.current.intensity = THREE.MathUtils.lerp(light.current.intensity, on ? 2.2 : 0, ease(8, dt))
     if (led.current) led.current.color.set(on ? '#33dd77' : '#dd3333')
   })
   return (
@@ -595,7 +589,6 @@ function Tv({ id }) {
         <sphereGeometry args={[0.008, 8, 6]} />
         <meshBasicMaterial ref={led} color="#dd3333" />
       </mesh>
-      <pointLight ref={light} position={[0, 0, 0.6]} intensity={0} distance={3.5} color="#bcd7ff" />
     </group>
   )
 }
@@ -734,7 +727,6 @@ function Shell({ layout, onFloor }) {
       </mesh>
       <B p={[2, WALL_H / 2, D + 2.3]} s={[4, WALL_H, 0.1]} c="#c9c3b8" />
       <B p={[3.4, 1.05, D + 2.24]} s={[1.0, 2.1, 0.02]} c="#8d7f6c" />
-      <pointLight position={[2, 2.5, D + 1.2]} intensity={night ? 3 : 1.5} distance={4} color="#ffe8c4" />
       <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]} receiveShadow>
         <planeGeometry args={[W + 0.2, D + 0.2]} />
         <meshStandardMaterial color="#fbfaf7" roughness={1} />
@@ -813,7 +805,6 @@ function Window({ w, night }) {
   const off = (WALL_T / 2 + 0.004) * w.inward
   const pos = w.axis === 'x' ? [c, w.y0 + h / 2, w.at + off] : [w.at + off, w.y0 + h / 2, c]
   const rotY = w.axis === 'x' ? (w.inward > 0 ? 0 : Math.PI) : w.inward > 0 ? Math.PI / 2 : -Math.PI / 2
-  const area = useRef()
   // a different slice of the view through each window
   const map = useMemo(() => {
     const t = view(night).clone()
@@ -824,9 +815,6 @@ function Window({ w, night }) {
     return t
   }, [night, len, h, w.a])
   useEffect(() => () => map.dispose(), [map])
-  useFrame((_, dt) => {
-    if (area.current) area.current.intensity = THREE.MathUtils.lerp(area.current.intensity, night ? 0 : 3.2, ease(4, dt))
-  })
   const topY = WALL_H - 0.06 - (w.y0 + h / 2)
   return (
     <group position={pos} rotation-y={rotY}>
@@ -834,8 +822,6 @@ function Window({ w, night }) {
         <planeGeometry args={[len, h]} />
         <meshBasicMaterial map={map} toneMapped={false} />
       </mesh>
-      {/* daylight pouring in through the glass */}
-      <rectAreaLight ref={area} args={['#fff4e2', 3.2, len, h]} position={[0, 0, 0.05]} rotation-y={Math.PI} />
       {/* frame and mullions */}
       <B p={[0, h / 2, 0.02]} s={[len + 0.08, 0.06, 0.04]} c="#e9e6df" shadow={false} />
       <B p={[0, -h / 2, 0.05]} s={[len + 0.14, 0.04, 0.12]} c="#d9d2c4" shadow={false} />
@@ -862,59 +848,90 @@ function Window({ w, night }) {
 function RoomLights({ layout, cur }) {
   const { lights, toggleLight, night, pulse } = useInterior()
   const rooms = useMemo(() => layout.rooms.filter((r) => !r.nook), [layout])
-  const refs = useRef({})
   const fix = useRef({})
   const shadow = useRef()
+  const pool = useRef([])
+  const slots = useRef([{ id: null }, { id: null }])
   const hemi = useRef()
   const amb = useRef()
-  const scene = useThree((s) => s.scene)
+  const { scene, camera } = useThree()
   const curId = cur ? (cur.nook ? 'living' : cur.id) : 'living'
   const power = (r) => (r.id === 'hall' ? 3 : r.id === 'living' ? 9 : 6)
+  const centre = (r) => [(r.rect[0] + r.rect[2]) / 2, (r.rect[1] + r.rect[3]) / 2]
   useEffect(() => pulse(), [curId, lights, night, pulse])
 
+  // A fixed, small number of lights keeps every frame cheap: one shadow-casting light in the
+  // room you're in, and two plain lights that follow the nearest other rooms whose lights are on.
   useFrame((_, dt) => {
     const k = ease(6, dt)
     rooms.forEach((r) => {
-      const on = lights[r.id] !== false
-      const l = refs.current[r.id]
-      if (l) l.intensity = THREE.MathUtils.lerp(l.intensity, on && r.id !== curId ? power(r) : 0, k)
       const m = fix.current[r.id]
-      if (m) m.emissiveIntensity = THREE.MathUtils.lerp(m.emissiveIntensity, on ? 2.2 : 0.02, k)
-      if (r.id === curId && shadow.current) {
-        const [x0, z0, x1, z1] = r.rect
-        shadow.current.position.set((x0 + x1) / 2, WALL_H - 0.35, (z0 + z1) / 2)
-        shadow.current.intensity = THREE.MathUtils.lerp(shadow.current.intensity, on ? power(r) : 0, k)
-        shadow.current.distance = r.id === 'living' ? 10 : 7
+      if (m) m.emissiveIntensity = THREE.MathUtils.lerp(m.emissiveIntensity, lights[r.id] !== false ? 2.2 : 0.02, k)
+    })
+    const here = rooms.find((r) => r.id === curId)
+    if (here && shadow.current) {
+      const [cx, cz] = centre(here)
+      shadow.current.position.set(cx, WALL_H - 0.35, cz)
+      shadow.current.intensity = THREE.MathUtils.lerp(shadow.current.intensity, lights[curId] !== false ? power(here) : 0, k)
+      shadow.current.distance = curId === 'living' ? 10 : 7
+    }
+    const near = rooms
+      .filter((r) => r.id !== curId && lights[r.id] !== false)
+      .map((r) => {
+        const [cx, cz] = centre(r)
+        return { r, d: Math.hypot(cx - camera.position.x, cz - camera.position.z) }
+      })
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 2)
+      .map((x) => x.r)
+    slots.current.forEach((slot, i) => {
+      const l = pool.current[i]
+      if (!l) return
+      // keep a slot on a room that's still wanted, otherwise fade out and move it
+      const want = near.find((r) => r.id === slot.id) || near.find((r) => !slots.current.some((o) => o.id === r.id))
+      if (want && want.id === slot.id) {
+        l.intensity = THREE.MathUtils.lerp(l.intensity, power(want), k)
+      } else {
+        l.intensity = THREE.MathUtils.lerp(l.intensity, 0, ease(12, dt))
+        if (l.intensity < 0.05) {
+          slot.id = want ? want.id : null
+          if (want) {
+            const [cx, cz] = centre(want)
+            l.position.set(cx, WALL_H - 0.35, cz)
+            l.distance = want.id === 'living' ? 10 : 7
+          }
+        }
       }
     })
-    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(hemi.current.intensity, night ? 0.03 : 0.38, k)
-    if (amb.current) amb.current.intensity = THREE.MathUtils.lerp(amb.current.intensity, night ? 0.015 : 0.1, k)
-    scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity ?? 1, night ? 0.04 : 0.45, k)
+    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(hemi.current.intensity, night ? 0.03 : 0.75, k)
+    if (amb.current) amb.current.intensity = THREE.MathUtils.lerp(amb.current.intensity, night ? 0.015 : 0.18, k)
+    scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity ?? 1, night ? 0.04 : 0.55, k)
   })
 
   return (
     <group>
-      <hemisphereLight ref={hemi} args={['#fff7ec', '#b8a690', 0.38]} />
-      <ambientLight ref={amb} intensity={0.1} />
+      <hemisphereLight ref={hemi} args={['#fff7ec', '#b8a690', 0.75]} />
+      <ambientLight ref={amb} intensity={0.18} />
       <pointLight
         ref={shadow}
         castShadow
         intensity={0}
         decay={1.6}
         color="#fff1dc"
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[512, 512]}
         shadow-bias={-0.002}
         shadow-normalBias={0.03}
-        shadow-radius={6}
         shadow-camera-near={0.05}
         shadow-camera-far={12}
       />
+      {[0, 1].map((i) => (
+        <pointLight key={i} ref={(l) => (pool.current[i] = l)} intensity={0} decay={1.6} distance={7} color="#fff1dc" />
+      ))}
       {rooms.map((r) => {
         const [x0, z0, x1, z1] = r.rect
         return (
           <group key={r.id} position={[(x0 + x1) / 2, WALL_H, (z0 + z1) / 2]}>
             <LampFixture room={r} on={lights[r.id] !== false} toggle={() => toggleLight(r.id)} matRef={(m) => (fix.current[r.id] = m)} />
-            <pointLight ref={(l) => (refs.current[r.id] = l)} position={[0, -0.35, 0]} intensity={0} distance={r.id === 'living' ? 10 : 7} decay={1.6} color="#fff1dc" />
           </group>
         )
       })}
@@ -1080,7 +1097,8 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   const [lights, setLights] = useState({})
   const [night, setNight] = useState(false)
   const [panel, setPanel] = useState(null) // 'paint' | 'lights' | null
-  const [lowQ, setLowQ] = useState(false) // slow device: no ambient occlusion
+  const [hd, setHd] = useState(false) // soft contact shadows (ambient occlusion); off by default for speed
+  const [dpr, setDpr] = useState(1)
   const shadowUntil = useRef(0)
   const input = useRef({})
   const nav = useRef(null)
@@ -1112,9 +1130,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
     [open, finish, lights, night, pulse, toggleLight]
   )
   const items = useMemo(() => layout.items.map((it) => (it.k === 'bed' ? { ...it, room: paintRoomAt(layout, it.at[0], it.at[1]) } : it)), [layout])
-  useEffect(() => {
-    RectAreaLightUniformsLib.init()
-  }, [])
+
 
   const walkTo = (target, toRoom, finalYaw) => {
     const P = nav.current
@@ -1189,15 +1205,44 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
     walkTo([e.point.x, e.point.z])
   }
 
-  const pad = (key) => ({
+  const held = useRef({})
+  const press = (key) => {
+    held.current[key] = performance.now()
+    input.current[key] = true
+    nav.current.path = []
+    setHelp(false)
+  }
+  // a quick tap still moves a full step (about 60 cm, or a 35° turn)
+  const release = (key) => {
+    const t0 = held.current[key]
+    if (t0 == null) return
+    held.current[key] = null
+    const left = Math.max(0, 320 - (performance.now() - t0))
+    setTimeout(() => {
+      if (held.current[key] == null) input.current[key] = false
+    }, left)
+  }
+  const pad = (key, label) => ({
+    'aria-label': label,
+    title: label,
     onPointerDown: (e) => {
       e.preventDefault()
-      input.current[key] = true
-      setHelp(false)
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      press(key)
     },
-    onPointerUp: () => (input.current[key] = false),
-    onPointerLeave: () => (input.current[key] = false),
-    onPointerCancel: () => (input.current[key] = false),
+    onPointerUp: () => release(key),
+    onPointerCancel: () => release(key),
+    onLostPointerCapture: () => release(key),
+    onKeyDown: (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+        e.preventDefault()
+        press(key)
+      }
+    },
+    onKeyUp: (e) => {
+      if (e.key === 'Enter' || e.key === ' ') release(key)
+    },
+    onContextMenu: (e) => e.preventDefault(),
   })
 
   const cur = layout.rooms.find((r) => r.id === room)
@@ -1230,7 +1275,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
       >
         <Canvas
           className="viz__canvas"
-          dpr={[1, 1.5]}
+          dpr={dpr}
           shadows="percentage"
           camera={{ fov: 70, near: 0.05, far: 60 }}
           gl={{ antialias: true, powerPreference: 'high-performance' }}
@@ -1238,7 +1283,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
         >
           <color attach="background" args={[night ? '#0b1224' : '#cfe2ee']} />
           {/* soft studio reflections for marble, steel and glossy cabinets */}
-          <Environment resolution={128} frames={1}>
+          <Environment resolution={64} frames={1}>
             <Lightformer form="rect" intensity={2} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[8, 8, 1]} />
             <Lightformer form="rect" intensity={1.2} position={[0, 1.5, -6]} scale={[10, 2, 1]} />
             <Lightformer form="rect" intensity={0.8} position={[6, 1.5, 0]} rotation-y={-Math.PI / 2} scale={[10, 2, 1]} />
@@ -1255,10 +1300,19 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
             <Walker layout={layout} input={input} nav={nav} onRoom={setRoom} mapDot={mapDot} />
           </Ctx.Provider>
           {/* ambient occlusion: soft contact shadows where furniture meets walls and floor */}
-          <PerformanceMonitor bounds={() => [24, 50]} flipflops={2} onDecline={() => setLowQ(true)} />
-          {!lowQ && (
-            <EffectComposer multisampling={coarse ? 0 : 4} enableNormalPass={false}>
-              <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={coarse ? 2.2 : 2.8} quality={coarse ? 'performance' : 'medium'} />
+          {/* sharper picture on fast screens, and back to basics if frames drop */}
+          <PerformanceMonitor
+            bounds={() => [30, 55]}
+            flipflops={3}
+            onIncline={() => setDpr(Math.min(1.5, window.devicePixelRatio || 1))}
+            onDecline={() => {
+              setDpr(1)
+              setHd(false)
+            }}
+          />
+          {hd && (
+            <EffectComposer multisampling={0} enableNormalPass={false}>
+              <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={2.5} quality="performance" />
               <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
             </EffectComposer>
           )}
@@ -1272,7 +1326,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
         {help && (
           <div className="viz__help" onPointerDown={(e) => e.stopPropagation()}>
             <p>
-              <b>Walk around inside.</b> {coarse ? 'Drag to look around, tap the floor to walk there.' : 'Drag to look around. Walk with W A S D or the arrow keys, or click the floor.'}
+              <b>Walk around inside.</b> Use the arrow buttons to walk and turn: tap for one step, hold to keep going. You can also drag to look around.
             </p>
             <p>Click doors, wardrobes, cabinets, the fridge or the TV to open them or switch them on.</p>
             <button className="link" onClick={() => setHelp(false)}>
@@ -1306,10 +1360,13 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
         {/* colours and lights */}
         <div className="viz__tools" onPointerDown={(e) => e.stopPropagation()}>
           <button className="viz__tool" aria-pressed={panel === 'paint'} onClick={() => setPanel((p) => (p === 'paint' ? null : 'paint'))}>
-            <span aria-hidden="true">🎨</span> Colours
+            <span aria-hidden="true">🎨</span> <span className="viz__tooltext">Colours</span>
           </button>
           <button className="viz__tool" aria-pressed={panel === 'lights'} onClick={() => setPanel((p) => (p === 'lights' ? null : 'lights'))}>
-            <span aria-hidden="true">💡</span> Lights
+            <span aria-hidden="true">💡</span> <span className="viz__tooltext">Lights</span>
+          </button>
+          <button className="viz__tool" aria-pressed={hd} title="Softer, more realistic shadows. Turn off if it feels slow." onClick={() => setHd((v) => !v)}>
+            <span aria-hidden="true">✨</span> <span className="viz__tooltext">HD</span>
           </button>
         </div>
         {panel === 'paint' && <PaintPanel finish={finish} setFinish={setFinish} room={paintRoom} hasBed={items.some((it) => it.k === 'bed' && it.room === paintRoom.id)} onClose={() => setPanel(null)} />}
@@ -1317,12 +1374,20 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
           <LightsPanel rooms={places.map((r) => (r.nook ? null : r)).filter(Boolean).concat(layout.rooms.filter((r) => r.id === 'hall'))} lights={lights} setLights={setLights} toggleLight={toggleLight} night={night} setNight={setNight} current={paintRoom.id} onClose={() => setPanel(null)} />
         )}
 
-        {coarse && !help && !panel && (
-          <div className="viz__pad" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()}>
-            <button {...pad('padF')}>▲</button>
-            <button {...pad('padL')}>◀</button>
-            <button {...pad('padB')}>▼</button>
-            <button {...pad('padR')}>▶</button>
+        {!(coarse && panel) && (
+          <div className="viz__pad" role="group" aria-label="Move" onPointerDown={(e) => e.stopPropagation()}>
+            <button className="viz__arrow viz__arrow--f" {...pad('padF', 'Walk forward')}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l7 8h-4.5v8h-5v-8H5z" /></svg>
+            </button>
+            <button className="viz__arrow viz__arrow--l" {...pad('padL', 'Turn left')}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L3 10l6 5v-3.2c4.2 0 7.2 1.4 9 4.7-.6-5.1-3.6-8.6-9-9.3z" /></svg>
+            </button>
+            <button className="viz__arrow viz__arrow--b" {...pad('padB', 'Step back')}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20l-7-8h4.5V4h5v8H19z" /></svg>
+            </button>
+            <button className="viz__arrow viz__arrow--r" {...pad('padR', 'Turn right')}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l6 5-6 5v-3.2c-4.2 0-7.2 1.4-9 4.7.6-5.1 3.6-8.6 9-9.3z" /></svg>
+            </button>
           </div>
         )}
       </div>

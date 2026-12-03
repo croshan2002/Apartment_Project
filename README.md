@@ -23,12 +23,12 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
   - **Click a floor** (or pick one from the list) and the floors above lift away while the camera turns from the isometric view to a straight-down plan. The flats flatten into a floor plan with walls and room partitions, and each flat gets a label with its number, type and price.
   - Tap a flat on the plan or in the list for its price, facing and status, then call to reserve it.
 - **Visualize V2, walk inside a flat**: choosing a flat (on the plan, its label or in the list) opens a first-person 3D walk-through of that 2 BHK or 3 BHK. Picking 2 BHK or 3 BHK in the filter also offers a walk-through of a sample flat of that type.
-  - Drag to look around; walk with W A S D / arrow keys, by clicking the floor, or with the on-screen pad on phones.
+  - Walk with the arrow buttons at the bottom right (tap for one step, hold to keep going), W A S D / arrow keys, or by clicking the floor; drag to look around.
   - Jump to any room from the room buttons or the mini plan; doors on the way open by themselves.
   - Click doors, wardrobes, kitchen cabinets, the TV cabinet and the shoe cupboard to open them, open the fridge (its light comes on) and switch the TV on.
   - **Colours**: paint the walls of the room you're in or the whole home (12 shades or any colour), and pick the sofa fabric, each bed cover, the wardrobe and kitchen cabinet finish (including oak and walnut) and the floor (tiles + wood, oak, walnut, marble, grey tiles).
   - **Lights**: day or night, a switch for every room's ceiling light (or click the light itself), all on / all off.
-  - Real shadows from the light in the room you're in, soft contact shadows (ambient occlusion), daylight through the windows, textured floors, fabrics and wood, curtains, skirting and wall art. Slower devices automatically drop the ambient occlusion.
+  - Real shadows from the light in the room you're in, soft contact shadows (ambient occlusion), daylight through the windows, textured floors, fabrics and wood, curtains, skirting and wall art. The ✨ HD button adds ambient occlusion (off by default for speed); only three lights are live at a time and the picture sharpens or drops back to 1× resolution with the frame rate.
   - Esc or Close returns to the floor plan.
   - Use the arrows to move a floor up or down, or **Back to the tower** to return.
 - **Filters**: 2 BHK / 3 BHK, a budget slider and "only available". Flats that don't match fade out on the tower and on the plans, and the count updates.
