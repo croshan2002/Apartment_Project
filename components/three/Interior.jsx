@@ -1,0 +1,1028 @@
+'use client'
+
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import * as THREE from 'three'
+import { DOOR_H, WALL_H, WALL_T, colliders, layoutFor, roomAt, route } from '@/lib/interiors'
+import { prefersReducedMotion } from '@/lib/store'
+
+/*
+  Visualize V2: a first-person walk through one flat.
+  Drag to look, WASD / arrow keys or tap the floor to walk, pick a room to go there.
+  Doors, wardrobes, kitchen cabinets, the shoe cupboard and the fridge open with a click;
+  the TV turns on.
+*/
+
+const EYE = 1.6
+const RADIUS = 0.3
+const ease = (k, dt) => (prefersReducedMotion ? 1 : 1 - Math.exp(-dt * k))
+const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
+
+const Ctx = createContext(null)
+const useInterior = () => useContext(Ctx)
+
+/* ---------- small building blocks ---------- */
+
+function B({ p, s, c = '#ddd', r = 0.7, m = 0, e, ei = 0, ...rest }) {
+  return (
+    <mesh position={p} {...rest}>
+      <boxGeometry args={s} />
+      <meshStandardMaterial color={c} roughness={r} metalness={m} emissive={e || '#000'} emissiveIntensity={ei} />
+    </mesh>
+  )
+}
+
+function Place({ at, rot = 0, y = 0, children }) {
+  return (
+    <group position={[at[0], y, at[1]]} rotation-y={(rot * Math.PI) / 180}>
+      {children}
+    </group>
+  )
+}
+
+/* things you can click: report hover, toggle on click (ignoring drags) */
+function useClickable(id, label) {
+  const { open, toggle, setHover } = useInterior()
+  const isOpen = !!open[id]
+  return {
+    isOpen,
+    handlers: {
+      onPointerOver: (e) => {
+        e.stopPropagation()
+        setHover({ id, label })
+      },
+      onPointerOut: () => setHover(null),
+      onClick: (e) => {
+        e.stopPropagation()
+        if (e.delta > 6) return
+        toggle(id)
+      },
+    },
+  }
+}
+
+/* a door panel hinged on a vertical edge; it swings toward local +z */
+function Hinged({ id, label, pos, rotY = 0, s = 1, w, h, t = 0.03, c = '#f3efe7', handle = '#9aa0a8', amount = 0.92 }) {
+  const g = useRef()
+  const { isOpen, handlers } = useClickable(id, (o) => `${o ? 'Close' : 'Open'} ${label}`)
+  useFrame((_, dt) => {
+    if (!g.current) return
+    const want = isOpen ? -s * (Math.PI / 2) * amount : 0
+    g.current.rotation.y = THREE.MathUtils.lerp(g.current.rotation.y, want, ease(7, dt))
+  })
+  return (
+    <group position={pos} rotation-y={rotY}>
+      <group ref={g}>
+        <mesh position={[(s * w) / 2, h / 2, t / 2]} {...handlers}>
+          <boxGeometry args={[w - 0.004, h, t]} />
+          <meshStandardMaterial color={c} roughness={0.55} />
+        </mesh>
+        <mesh position={[s * (w - 0.07), h / 2, t + 0.015]} {...handlers}>
+          <boxGeometry args={[0.018, Math.min(0.22, h * 0.4), 0.025]} />
+          <meshStandardMaterial color={handle} roughness={0.3} metalness={0.8} />
+        </mesh>
+      </group>
+    </group>
+  )
+}
+
+/* an open-fronted box (cupboard carcass) so you can see inside once the doors swing */
+function Carcass({ w, h, d, c = '#efe9df', inner = '#e6dfd3', y = 0 }) {
+  const t = 0.025
+  return (
+    <group position={[0, y, 0]}>
+      <B p={[0, h / 2, -d / 2 + t / 2]} s={[w, h, t]} c={inner} />
+      <B p={[-w / 2 + t / 2, h / 2, 0]} s={[t, h, d]} c={c} />
+      <B p={[w / 2 - t / 2, h / 2, 0]} s={[t, h, d]} c={c} />
+      <B p={[0, h - t / 2, 0]} s={[w, t, d]} c={c} />
+      <B p={[0, t / 2, 0]} s={[w, t, d]} c={c} />
+    </group>
+  )
+}
+
+/* ---------- furniture ---------- */
+
+function Bed({ color = '#7d9cc0' }) {
+  return (
+    <group>
+      <B p={[0, 0.16, 0]} s={[1.5, 0.3, 2.0]} c="#6b4f3a" r={0.6} />
+      <B p={[0, 0.41, 0.02]} s={[1.42, 0.2, 1.92]} c="#f5f3ef" r={0.9} />
+      <B p={[0, 0.6, -0.97]} s={[1.56, 1.2, 0.08]} c="#5a4230" r={0.6} />
+      <B p={[-0.35, 0.56, -0.72]} s={[0.55, 0.12, 0.34]} c="#ffffff" r={0.9} />
+      <B p={[0.35, 0.56, -0.72]} s={[0.55, 0.12, 0.34]} c="#ffffff" r={0.9} />
+      <B p={[0, 0.53, 0.35]} s={[1.46, 0.06, 1.25]} c={color} r={0.9} />
+    </group>
+  )
+}
+
+function Wardrobe({ id, w = 1.2, label = 'wardrobe' }) {
+  const h = 2.15
+  const d = 0.6
+  const hangers = useMemo(() => {
+    const cols = ['#3d5a80', '#ee6c4d', '#e0fbfc', '#293241', '#98c1d9', '#c9ada7', '#6d597a', '#b56576']
+    const n = Math.floor((w - 0.12) / 0.09)
+    return Array.from({ length: n }, (_, i) => ({ x: -w / 2 + 0.09 + i * 0.09, c: cols[(i * 5) % cols.length], len: 0.75 + ((i * 7) % 4) * 0.08 }))
+  }, [w])
+  return (
+    <group>
+      <Carcass w={w} h={h} d={d} />
+      <B p={[0, 1.72, 0]} s={[w - 0.05, 0.025, d - 0.04]} c="#e6dfd3" />
+      <mesh position={[0, 1.6, 0]} rotation-z={Math.PI / 2}>
+        <cylinderGeometry args={[0.012, 0.012, w - 0.06, 8]} />
+        <meshStandardMaterial color="#b9bec6" metalness={0.8} roughness={0.3} />
+      </mesh>
+      {hangers.map((hg, i) => (
+        <B key={i} p={[hg.x, 1.58 - hg.len / 2, 0]} s={[0.035, hg.len, 0.42]} c={hg.c} r={0.95} />
+      ))}
+      {/* folded clothes on the top shelf, drawers below */}
+      <B p={[-w / 4, 1.8, 0]} s={[0.3, 0.12, 0.35]} c="#d8c3a5" r={0.95} />
+      <B p={[w / 4, 1.8, 0]} s={[0.3, 0.16, 0.35]} c="#8e8d8a" r={0.95} />
+      <B p={[0, 0.2, 0.02]} s={[w - 0.06, 0.34, d - 0.06]} c="#d9d1c3" />
+      <Hinged id={id} label={label} pos={[-w / 2, 0.02, d / 2]} s={1} w={w / 2} h={h - 0.04} />
+      <Hinged id={id} label={label} pos={[w / 2, 0.02, d / 2]} s={-1} w={w / 2} h={h - 0.04} />
+    </group>
+  )
+}
+
+function Sofa() {
+  const c = '#5b6b7a'
+  return (
+    <group>
+      <B p={[0, 0.22, 0.05]} s={[2.2, 0.4, 0.8]} c={c} r={0.95} />
+      <B p={[0, 0.62, -0.33]} s={[2.2, 0.5, 0.22]} c={c} r={0.95} />
+      <B p={[-1.02, 0.5, 0.05]} s={[0.16, 0.32, 0.8]} c={c} r={0.95} />
+      <B p={[1.02, 0.5, 0.05]} s={[0.16, 0.32, 0.8]} c={c} r={0.95} />
+      <B p={[-0.47, 0.46, 0.1]} s={[0.9, 0.1, 0.62]} c="#6c7d8d" r={0.95} />
+      <B p={[0.47, 0.46, 0.1]} s={[0.9, 0.1, 0.62]} c="#6c7d8d" r={0.95} />
+      <B p={[-0.7, 0.62, -0.15]} s={[0.4, 0.34, 0.12]} c="#e2b04a" r={0.95} rotation-x={-0.2} />
+      <B p={[0.75, 0.62, -0.15]} s={[0.4, 0.34, 0.12]} c="#e9e4da" r={0.95} rotation-x={-0.2} />
+    </group>
+  )
+}
+
+function Coffee() {
+  return (
+    <group>
+      <B p={[0, 0.38, 0]} s={[1.0, 0.04, 0.55]} c="#8a6a4f" r={0.5} />
+      <B p={[0, 0.18, 0]} s={[0.9, 0.03, 0.45]} c="#8a6a4f" r={0.5} />
+      {[
+        [-0.46, -0.24],
+        [0.46, -0.24],
+        [-0.46, 0.24],
+        [0.46, 0.24],
+      ].map(([x, z], i) => (
+        <B key={i} p={[x, 0.18, z]} s={[0.04, 0.36, 0.04]} c="#3a2c22" />
+      ))}
+      <B p={[0.2, 0.42, 0.05]} s={[0.24, 0.03, 0.18]} c="#c94f4f" />
+      <mesh position={[-0.25, 0.45, 0]}>
+        <cylinderGeometry args={[0.05, 0.04, 0.1, 16]} />
+        <meshStandardMaterial color="#f1efe9" />
+      </mesh>
+    </group>
+  )
+}
+
+function Rug() {
+  return (
+    <mesh rotation-x={-Math.PI / 2} position={[0, 0.006, 0]}>
+      <planeGeometry args={[2.4, 1.6]} />
+      <meshStandardMaterial color="#b9a58a" roughness={1} />
+    </mesh>
+  )
+}
+
+function Dining({ w = 1.4, chairs = 4 }) {
+  const per = chairs / 2
+  const xs = Array.from({ length: per }, (_, i) => (per === 1 ? 0 : -w / 2 + 0.35 + (i * (w - 0.7)) / (per - 1)))
+  const chair = (x, z, flip) => (
+    <group key={`${x}${z}`} position={[x, 0, z]} rotation-y={flip ? Math.PI : 0}>
+      <B p={[0, 0.45, 0]} s={[0.42, 0.05, 0.42]} c="#a07c5a" />
+      <B p={[0, 0.75, -0.19]} s={[0.42, 0.55, 0.04]} c="#a07c5a" />
+      {[
+        [-0.18, -0.18],
+        [0.18, -0.18],
+        [-0.18, 0.18],
+        [0.18, 0.18],
+      ].map(([a, b], i) => (
+        <B key={i} p={[a, 0.22, b]} s={[0.035, 0.44, 0.035]} c="#5c4532" />
+      ))}
+    </group>
+  )
+  return (
+    <group>
+      <B p={[0, 0.75, 0]} s={[w, 0.05, 0.85]} c="#c9a77c" r={0.45} />
+      {[
+        [-w / 2 + 0.06, -0.36],
+        [w / 2 - 0.06, -0.36],
+        [-w / 2 + 0.06, 0.36],
+        [w / 2 - 0.06, 0.36],
+      ].map(([x, z], i) => (
+        <B key={i} p={[x, 0.37, z]} s={[0.05, 0.74, 0.05]} c="#5c4532" />
+      ))}
+      {xs.map((x) => chair(x, -0.72, false))}
+      {xs.map((x) => chair(x, 0.72, true))}
+      <mesh position={[0, 0.85, 0]}>
+        <cylinderGeometry args={[0.12, 0.08, 0.14, 20]} />
+        <meshStandardMaterial color="#e7e2d8" />
+      </mesh>
+      <mesh position={[0, 0.98, 0]}>
+        <sphereGeometry args={[0.12, 16, 12]} />
+        <meshStandardMaterial color="#e5a33a" roughness={0.6} />
+      </mesh>
+    </group>
+  )
+}
+
+function Plant() {
+  return (
+    <group>
+      <mesh position={[0, 0.2, 0]}>
+        <cylinderGeometry args={[0.16, 0.12, 0.4, 16]} />
+        <meshStandardMaterial color="#d8cfc2" />
+      </mesh>
+      <mesh position={[0, 0.75, 0]}>
+        <sphereGeometry args={[0.32, 14, 10]} />
+        <meshStandardMaterial color="#4f7a4a" roughness={0.9} />
+      </mesh>
+      <mesh position={[0.1, 1.05, 0.05]}>
+        <sphereGeometry args={[0.2, 12, 8]} />
+        <meshStandardMaterial color="#5f8f58" roughness={0.9} />
+      </mesh>
+    </group>
+  )
+}
+
+function SideTable() {
+  return (
+    <group>
+      <B p={[0, 0.25, 0]} s={[0.42, 0.5, 0.4]} c="#6b4f3a" r={0.6} />
+      <mesh position={[0, 0.62, 0]}>
+        <cylinderGeometry args={[0.05, 0.07, 0.24, 12]} />
+        <meshStandardMaterial color="#d9d4ca" />
+      </mesh>
+      <mesh position={[0, 0.8, 0]}>
+        <cylinderGeometry args={[0.1, 0.15, 0.18, 16, 1, true]} />
+        <meshStandardMaterial color="#fff6e0" emissive="#ffd99a" emissiveIntensity={0.8} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  )
+}
+
+function ShoeCabinet({ id }) {
+  const w = 1.0
+  const h = 1.0
+  const d = 0.4
+  return (
+    <group>
+      <Carcass w={w} h={h} d={d} c="#d7cbb8" inner="#cfc2ad" />
+      <B p={[0, 0.5, 0]} s={[w - 0.05, 0.02, d - 0.04]} c="#cfc2ad" />
+      {[-0.3, 0, 0.3].map((x, i) => (
+        <group key={i}>
+          <B p={[x - 0.06, 0.1, 0.02]} s={[0.09, 0.08, 0.26]} c={['#2b2d42', '#8d99ae', '#ef233c'][i]} />
+          <B p={[x + 0.06, 0.1, 0.02]} s={[0.09, 0.08, 0.26]} c={['#2b2d42', '#8d99ae', '#ef233c'][i]} />
+          <B p={[x - 0.06, 0.56, 0.02]} s={[0.09, 0.1, 0.26]} c={['#6b705c', '#a5a58d', '#3d405b'][i]} />
+          <B p={[x + 0.06, 0.56, 0.02]} s={[0.09, 0.1, 0.26]} c={['#6b705c', '#a5a58d', '#3d405b'][i]} />
+        </group>
+      ))}
+      <mesh position={[0.25, h + 0.1, 0]}>
+        <cylinderGeometry args={[0.07, 0.06, 0.2, 14]} />
+        <meshStandardMaterial color="#3e6259" />
+      </mesh>
+      <Hinged id={id} label="shoe cupboard" pos={[-w / 2, 0.02, d / 2]} s={1} w={w / 2} h={h - 0.04} c="#e9e0d2" />
+      <Hinged id={id} label="shoe cupboard" pos={[w / 2, 0.02, d / 2]} s={-1} w={w / 2} h={h - 0.04} c="#e9e0d2" />
+    </group>
+  )
+}
+
+/* kitchen counter with sink, hob and wall cabinets */
+function Counter({ id, w = 2, n = 3 }) {
+  const doorW = w / n
+  return (
+    <group>
+      <B p={[0, 0.44, 0]} s={[w, 0.86, 0.6]} c="#e9e4dc" />
+      {Array.from({ length: n }, (_, i) => (
+        <B key={i} p={[-w / 2 + doorW * (i + 0.5), 0.44, 0.302]} s={[doorW - 0.02, 0.8, 0.005]} c="#dcd5ca" />
+      ))}
+      <B p={[0, 0.89, 0.01]} s={[w + 0.02, 0.04, 0.62]} c="#2f3236" r={0.25} />
+      {/* sink */}
+      <B p={[-w / 2 + 0.45, 0.905, 0.02]} s={[0.5, 0.012, 0.38]} c="#a9b0b8" m={0.8} r={0.3} />
+      <mesh position={[-w / 2 + 0.45, 1.05, -0.2]}>
+        <cylinderGeometry args={[0.015, 0.015, 0.28, 8]} />
+        <meshStandardMaterial color="#c4c9cf" metalness={0.9} roughness={0.2} />
+      </mesh>
+      {/* hob */}
+      <B p={[w / 2 - 0.5, 0.915, 0.02]} s={[0.6, 0.012, 0.45]} c="#111214" r={0.2} />
+      {[
+        [-0.14, -0.1],
+        [0.14, -0.1],
+        [-0.14, 0.12],
+        [0.14, 0.12],
+      ].map(([x, z], i) => (
+        <mesh key={i} position={[w / 2 - 0.5 + x, 0.923, 0.02 + z]} rotation-x={-Math.PI / 2}>
+          <ringGeometry args={[0.05, 0.075, 24]} />
+          <meshStandardMaterial color="#3a3d42" />
+        </mesh>
+      ))}
+      {/* backsplash */}
+      <B p={[0, 1.2, -0.295]} s={[w, 0.56, 0.01]} c="#cfe0e3" r={0.3} />
+      {/* wall cabinets: open each door to see the dishes */}
+      <group position={[0, 1.48, -0.125]}>
+        <Carcass w={w} h={0.72} d={0.35} c="#f3efe7" inner="#e9e3d8" />
+        <B p={[0, 0.36, 0]} s={[w - 0.05, 0.02, 0.31]} c="#e9e3d8" />
+        {Array.from({ length: n }, (_, i) => {
+          const cx = -w / 2 + doorW * (i + 0.5)
+          return (
+            <group key={i} position={[cx, 0, 0]}>
+              {[0, 1, 2, 3, 4].map((k) => (
+                <mesh key={k} position={[-doorW / 4, 0.05 + k * 0.018, 0]}>
+                  <cylinderGeometry args={[0.11, 0.09, 0.014, 20]} />
+                  <meshStandardMaterial color="#ffffff" roughness={0.3} />
+                </mesh>
+              ))}
+              {[0, 1, 2].map((k) => (
+                <mesh key={k} position={[doorW / 6 + k * 0.09 - 0.05, 0.08, 0.02]}>
+                  <cylinderGeometry args={[0.035, 0.03, 0.12, 12]} />
+                  <meshStandardMaterial color={['#9ad1d4', '#f3c178', '#c3a1d1'][(i + k) % 3]} roughness={0.2} transparent opacity={0.85} />
+                </mesh>
+              ))}
+              {[0, 1].map((k) => (
+                <B key={k} p={[-doorW / 6 + k * 0.16, 0.45, 0]} s={[0.12, 0.16 - k * 0.03, 0.12]} c={['#d65f4c', '#5d8a66'][(i + k) % 2]} />
+              ))}
+              <Hinged id={`${id}-${i}`} label="kitchen cabinet" pos={[i % 2 ? doorW / 2 : -doorW / 2, 0.01, 0.175]} s={i % 2 ? -1 : 1} w={doorW} h={0.7} />
+            </group>
+          )
+        })}
+      </group>
+    </group>
+  )
+}
+
+function Fridge({ id }) {
+  const w = 0.7
+  const h = 1.85
+  const d = 0.66
+  const glow = useRef()
+  const lamp = useRef()
+  const { open } = useInterior()
+  useFrame((_, dt) => {
+    const k = open[id] ? 1 : 0
+    if (glow.current) glow.current.emissiveIntensity = THREE.MathUtils.lerp(glow.current.emissiveIntensity, k * 0.9, ease(6, dt))
+    if (lamp.current) lamp.current.intensity = THREE.MathUtils.lerp(lamp.current.intensity, k * 1.6, ease(6, dt))
+  })
+  const steel = '#c9ced4'
+  const t = 0.03
+  return (
+    <group position={[0, 0, -0.01]}>
+      <mesh position={[0, h / 2, -d / 2 + t / 2]}>
+        <boxGeometry args={[w, h, t]} />
+        <meshStandardMaterial ref={glow} color="#f4f8fb" emissive="#dff1ff" emissiveIntensity={0} />
+      </mesh>
+      <B p={[-w / 2 + t / 2, h / 2, 0]} s={[t, h, d]} c={steel} m={0.5} r={0.35} />
+      <B p={[w / 2 - t / 2, h / 2, 0]} s={[t, h, d]} c={steel} m={0.5} r={0.35} />
+      <B p={[0, h - t / 2, 0]} s={[w, t, d]} c={steel} m={0.5} r={0.35} />
+      <B p={[0, 0.06, 0]} s={[w, 0.12, d]} c="#9aa1a9" m={0.5} r={0.4} />
+      <B p={[0, 1.28, 0]} s={[w - 0.06, 0.02, d - 0.05]} c="#eef4f8" />
+      {[0.45, 0.85, 1.6].map((y) => (
+        <B key={y} p={[0, y, 0]} s={[w - 0.06, 0.015, d - 0.06]} c="#dfeaf2" r={0.1} />
+      ))}
+      {/* food */}
+      {[
+        [-0.18, '#e9473b'],
+        [-0.06, '#f2c14e'],
+        [0.07, '#3b9d6a'],
+      ].map(([x, c], i) => (
+        <mesh key={i} position={[x, 0.98, 0.02]}>
+          <cylinderGeometry args={[0.035, 0.035, 0.24, 12]} />
+          <meshStandardMaterial color={c} roughness={0.3} />
+        </mesh>
+      ))}
+      <B p={[0.18, 0.55, 0]} s={[0.18, 0.16, 0.2]} c="#f2efe8" />
+      <B p={[-0.12, 0.53, 0.02]} s={[0.22, 0.1, 0.16]} c="#89b04a" />
+      <mesh position={[0.05, 1.37, 0]}>
+        <sphereGeometry args={[0.07, 12, 10]} />
+        <meshStandardMaterial color="#f08a24" />
+      </mesh>
+      <mesh position={[-0.12, 1.36, 0.04]}>
+        <sphereGeometry args={[0.06, 12, 10]} />
+        <meshStandardMaterial color="#c7262f" />
+      </mesh>
+      <B p={[0.1, 1.7, 0]} s={[0.3, 0.12, 0.25]} c="#6db3d6" />
+      <pointLight ref={lamp} position={[0, 1.45, 0.05]} intensity={0} distance={1.6} color="#e8f4ff" />
+      <Hinged id={id} label="fridge" pos={[-w / 2, 0.12, d / 2]} s={1} w={w} h={h - 0.12} t={0.05} c="#d3d8dd" handle="#7c838c" amount={0.85} />
+    </group>
+  )
+}
+
+/* television: click the screen to switch it on or off */
+function makeTvTexture() {
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 288
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return { canvas: c, ctx: c.getContext('2d'), tex }
+}
+
+function drawTv(ctx, t, on, since) {
+  const W = 512
+  const H = 288
+  if (!on) {
+    ctx.fillStyle = '#050607'
+    ctx.fillRect(0, 0, W, H)
+    const g = ctx.createLinearGradient(0, 0, W, H)
+    g.addColorStop(0, 'rgba(255,255,255,0.06)')
+    g.addColorStop(0.5, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, W, H)
+    return
+  }
+  const age = t - since
+  const hue = (t * 14) % 360
+  const g = ctx.createLinearGradient(0, 0, 0, H)
+  g.addColorStop(0, `hsl(${hue}, 65%, 62%)`)
+  g.addColorStop(1, `hsl(${(hue + 40) % 360}, 70%, 30%)`)
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, W, H)
+  // sun and rolling hills
+  ctx.fillStyle = 'rgba(255, 236, 180, 0.9)'
+  ctx.beginPath()
+  ctx.arc(380, 110 + Math.sin(t * 0.6) * 10, 34, 0, Math.PI * 2)
+  ctx.fill()
+  for (let k = 0; k < 3; k++) {
+    ctx.fillStyle = `rgba(20, 40, 30, ${0.25 + k * 0.2})`
+    ctx.beginPath()
+    ctx.moveTo(0, H)
+    for (let x = 0; x <= W; x += 16) ctx.lineTo(x, 190 + k * 30 + Math.sin(x * 0.012 + t * (0.6 + k * 0.3) + k) * 18)
+    ctx.lineTo(W, H)
+    ctx.fill()
+  }
+  ctx.fillStyle = '#fff'
+  ctx.font = 'bold 22px system-ui, sans-serif'
+  ctx.fillText('PARKLINE TV', 22, 38)
+  ctx.font = 'bold 40px system-ui, sans-serif'
+  ctx.fillText('Welcome home', 22, 150)
+  const d = new Date()
+  ctx.font = '20px system-ui, sans-serif'
+  ctx.fillText(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), W - 82, 38)
+  // switch-on flash: a bright line opening up
+  if (age < 0.35) {
+    const k = age / 0.35
+    ctx.fillStyle = `rgba(255,255,255,${1 - k})`
+    ctx.fillRect(0, 0, W, H)
+    ctx.fillStyle = '#000'
+    const open = (H / 2) * k
+    ctx.fillRect(0, 0, W, H / 2 - open)
+    ctx.fillRect(0, H / 2 + open, W, H / 2 - open)
+  }
+}
+
+function Tv({ id }) {
+  const { isOpen: on, handlers } = useClickable(id, (o) => (o ? 'Turn the TV off' : 'Turn the TV on'))
+  const tv = useMemo(makeTvTexture, [])
+  const since = useRef(0)
+  const last = useRef(-1)
+  const light = useRef()
+  const led = useRef()
+  const clock = useThree((s) => s.clock)
+  useEffect(() => {
+    since.current = clock.elapsedTime
+    last.current = -1
+  }, [on, clock])
+  useEffect(() => () => tv.tex.dispose(), [tv])
+  useFrame(({ clock: c }, dt) => {
+    const t = c.elapsedTime
+    if (t - last.current > 1 / 20 || last.current < 0) {
+      if (on || last.current < 0) {
+        drawTv(tv.ctx, t, on, since.current)
+        tv.tex.needsUpdate = true
+      }
+      last.current = t
+    }
+    if (light.current) light.current.intensity = THREE.MathUtils.lerp(light.current.intensity, on ? 2.2 : 0, ease(8, dt))
+    if (led.current) led.current.color.set(on ? '#33dd77' : '#dd3333')
+  })
+  return (
+    <group>
+      <B p={[0, 0, -0.025]} s={[1.42, 0.82, 0.04]} c="#121316" r={0.3} />
+      <mesh position={[0, 0, 0.0]} {...handlers}>
+        <planeGeometry args={[1.36, 0.765]} />
+        <meshBasicMaterial map={tv.tex} toneMapped={false} />
+      </mesh>
+      <mesh position={[0.66, -0.4, 0.0]}>
+        <sphereGeometry args={[0.008, 8, 6]} />
+        <meshBasicMaterial ref={led} color="#dd3333" />
+      </mesh>
+      <pointLight ref={light} position={[0, 0, 0.6]} intensity={0} distance={3.5} color="#bcd7ff" />
+    </group>
+  )
+}
+
+function TvUnit({ id }) {
+  const w = 1.8
+  const d = 0.42
+  return (
+    <group>
+      <Carcass w={w} h={0.48} d={d} c="#5a4636" inner="#4a392c" y={0.08} />
+      <B p={[0, 0.04, 0]} s={[w - 0.1, 0.08, d - 0.06]} c="#2c241d" />
+      {/* inside the unit: a set-top box and some books */}
+      <B p={[-0.45, 0.16, 0]} s={[0.3, 0.06, 0.22]} c="#1d1f22" />
+      {[0, 1, 2, 3].map((k) => (
+        <B key={k} p={[0.25 + k * 0.06, 0.25, 0]} s={[0.045, 0.3 - (k % 2) * 0.05, 0.22]} c={['#355c7d', '#c06c84', '#f67280', '#6c5b7b'][k]} />
+      ))}
+      <Hinged id={`${id}-cab`} label="TV cabinet" pos={[-w / 2, 0.1, d / 2]} s={1} w={w / 2} h={0.44} c="#6b5442" handle="#c9b79c" />
+      <Hinged id={`${id}-cab`} label="TV cabinet" pos={[w / 2, 0.1, d / 2]} s={-1} w={w / 2} h={0.44} c="#6b5442" handle="#c9b79c" />
+      {/* a soundbar and the TV on the wall behind */}
+      <B p={[0, 0.62, -0.05]} s={[0.9, 0.08, 0.1]} c="#1b1c1f" />
+      <group position={[0, 1.3, -d / 2 + 0.06]}>
+        <Tv id={id} />
+      </group>
+    </group>
+  )
+}
+
+const KINDS = {
+  bed: (it) => <Bed color={it.color} />,
+  wardrobe: (it) => <Wardrobe id={it.id} w={it.w} />,
+  sofa: () => <Sofa />,
+  coffee: () => <Coffee />,
+  rug: () => <Rug />,
+  tvunit: (it) => <TvUnit id={it.id} />,
+  dining: (it) => <Dining w={it.w} chairs={it.chairs} />,
+  counter: (it) => <Counter id={it.id} w={it.w} n={it.n} />,
+  fridge: (it) => <Fridge id={it.id} />,
+  shoe: (it) => <ShoeCabinet id={it.id} />,
+  side: () => <SideTable />,
+  plant: () => <Plant />,
+}
+
+/* ---------- the shell: floors, walls, doors, windows, lights ---------- */
+
+const FLOORS = { tile: '#e4ddd2', wood: '#b88a5f' }
+
+function Shell({ layout, onFloor }) {
+  const { W, D } = layout
+  const wallMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#f2efe9', roughness: 0.92 }), [])
+  return (
+    <group>
+      {layout.rooms.map((r) => {
+        if (r.nook) return null
+        const [x0, z0, x1, z1] = r.rect
+        return (
+          <mesh key={r.id} rotation-x={-Math.PI / 2} position={[(x0 + x1) / 2, 0, (z0 + z1) / 2]} onClick={onFloor}>
+            <planeGeometry args={[x1 - x0, z1 - z0]} />
+            <meshStandardMaterial color={FLOORS[r.floor]} roughness={r.floor === 'tile' ? 0.35 : 0.6} />
+          </mesh>
+        )
+      })}
+      {/* skirting under the whole flat so there are no gaps under walls */}
+      <mesh rotation-x={-Math.PI / 2} position={[W / 2, -0.002, D / 2]}>
+        <planeGeometry args={[W + 0.2, D + 0.2]} />
+        <meshStandardMaterial color="#cdbfae" />
+      </mesh>
+      {/* the landing outside the main door */}
+      <mesh rotation-x={-Math.PI / 2} position={[2, 0, D + 1.2]}>
+        <planeGeometry args={[4, 2.4]} />
+        <meshStandardMaterial color="#9d9890" />
+      </mesh>
+      <B p={[2, WALL_H / 2, D + 2.3]} s={[4, WALL_H, 0.1]} c="#c9c3b8" />
+      <B p={[3.4, 1.05, D + 2.24]} s={[1.0, 2.1, 0.02]} c="#b5ab9b" />
+      <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]}>
+        <planeGeometry args={[W + 0.2, D + 0.2]} />
+        <meshStandardMaterial color="#fbfaf7" roughness={1} />
+      </mesh>
+      {layout.walls.map((s, i) => {
+        const along = s.x1 - s.x0 > 0
+        const len = along ? s.x1 - s.x0 : s.z1 - s.z0
+        return (
+          <mesh key={i} material={wallMat} position={[(s.x0 + s.x1) / 2, WALL_H / 2, (s.z0 + s.z1) / 2]}>
+            <boxGeometry args={along ? [len + WALL_T, WALL_H, WALL_T] : [WALL_T, WALL_H, len + WALL_T]} />
+          </mesh>
+        )
+      })}
+      {layout.lintels.map((s, i) => {
+        const along = s.x1 - s.x0 > 0
+        const len = along ? s.x1 - s.x0 : s.z1 - s.z0
+        const h = WALL_H - DOOR_H
+        return (
+          <mesh key={`l${i}`} material={wallMat} position={[(s.x0 + s.x1) / 2, DOOR_H + h / 2, (s.z0 + s.z1) / 2]}>
+            <boxGeometry args={along ? [len, h, WALL_T] : [WALL_T, h, len]} />
+          </mesh>
+        )
+      })}
+      {layout.doors.map((d) => {
+        // local +z of the hinge group points into the room the door swings into
+        const rotY = Math.atan2(d.into[0], d.into[1])
+        const localX = [d.into[1], -d.into[0]]
+        const s = localX[0] * d.dir[0] + localX[1] * d.dir[1] > 0 ? 1 : -1
+        return (
+          <Hinged
+            key={d.id}
+            id={d.id}
+            label={d.label.toLowerCase()}
+            pos={[d.hinge[0], 0, d.hinge[1]]}
+            rotY={rotY}
+            s={s}
+            w={d.w}
+            h={DOOR_H - 0.01}
+            t={0.045}
+            c={d.main ? '#7a5537' : '#f6f3ee'}
+            handle={d.main ? '#d6b56d' : '#9aa0a8'}
+          />
+        )
+      })}
+      {layout.windows.map((w, i) => (
+        <Window key={i} w={w} />
+      ))}
+      {/* ceiling lights, one per room */}
+      {layout.rooms.map((r) => {
+        const [x0, z0, x1, z1] = r.rect
+        if (r.nook) return null
+        const cx = (x0 + x1) / 2
+        const cz = (z0 + z1) / 2
+        return (
+          <group key={`light${r.id}`} position={[cx, WALL_H - 0.02, cz]}>
+            <mesh rotation-x={Math.PI / 2}>
+              <circleGeometry args={[0.18, 24]} />
+              <meshStandardMaterial color="#fff" emissive="#fff4dc" emissiveIntensity={1.2} side={THREE.DoubleSide} />
+            </mesh>
+            <pointLight position={[0, -0.3, 0]} intensity={r.id === 'hall' ? 2.5 : 5} distance={r.id === 'living' ? 9 : 6} decay={1.6} color="#fff1dc" />
+          </group>
+        )
+      })}
+    </group>
+  )
+}
+
+function Window({ w }) {
+  const len = w.b - w.a
+  const h = w.y1 - w.y0
+  const c = (w.a + w.b) / 2
+  const mullions = Math.max(1, Math.round(len / 0.9)) - 1
+  const off = (WALL_T / 2 + 0.004) * w.inward
+  const pos = w.axis === 'x' ? [c, w.y0 + h / 2, w.at + off] : [w.at + off, w.y0 + h / 2, c]
+  const rotY = w.axis === 'x' ? (w.inward > 0 ? 0 : Math.PI) : w.inward > 0 ? Math.PI / 2 : -Math.PI / 2
+  return (
+    <group position={pos} rotation-y={rotY}>
+      <mesh>
+        <planeGeometry args={[len, h]} />
+        <meshBasicMaterial color="#cfe6f5" toneMapped={false} />
+      </mesh>
+      {/* distant skyline and trees, so it reads as a view */}
+      <mesh position={[0, -h / 2 + h * 0.18, 0.001]}>
+        <planeGeometry args={[len, h * 0.36]} />
+        <meshBasicMaterial color="#9cc3a0" toneMapped={false} />
+      </mesh>
+      {/* frame and mullions */}
+      <B p={[0, h / 2, 0.02]} s={[len + 0.08, 0.06, 0.04]} c="#e9e6df" />
+      <B p={[0, -h / 2, 0.04]} s={[len + 0.12, 0.05, 0.1]} c="#e9e6df" />
+      <B p={[-len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" />
+      <B p={[len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" />
+      {Array.from({ length: mullions }, (_, i) => (
+        <B key={i} p={[-len / 2 + ((i + 1) * len) / (mullions + 1), 0, 0.02]} s={[0.04, h, 0.03]} c="#e9e6df" />
+      ))}
+    </group>
+  )
+}
+
+/* ---------- the walker ---------- */
+
+function Walker({ layout, input, nav, onRoom, mapDot }) {
+  const { camera } = useThree()
+  const { open } = useInterior()
+  const boxes = useMemo(() => colliders(layout), [layout])
+  const doorBoxes = useMemo(
+    () =>
+      layout.doors.map((d) => {
+        const x2 = d.hinge[0] + d.dir[0] * d.w
+        const z2 = d.hinge[1] + d.dir[1] * d.w
+        const h = 0.04
+        return { id: d.id, box: [Math.min(d.hinge[0], x2) - h, Math.min(d.hinge[1], z2) - h, Math.max(d.hinge[0], x2) + h, Math.max(d.hinge[1], z2) + h] }
+      }),
+    [layout]
+  )
+  const P = nav.current
+  const lastRoom = useRef(null)
+  const bob = useRef(0)
+
+  const solve = (all) => {
+    const list = all ? [...boxes, ...doorBoxes.filter((d) => !open[d.id]).map((d) => d.box)] : boxes
+    for (let it = 0; it < 3; it++) {
+      for (const [x0, z0, x1, z1] of list) {
+        const cx = Math.max(x0, Math.min(P.x, x1))
+        const cz = Math.max(z0, Math.min(P.z, z1))
+        let dx = P.x - cx
+        let dz = P.z - cz
+        const dist = Math.hypot(dx, dz)
+        if (dist >= RADIUS) continue
+        if (dist < 1e-5) {
+          // centre is inside the box: push out the shortest way
+          const opts = [
+            [P.x - x0 + RADIUS, -1, 0],
+            [x1 - P.x + RADIUS, 1, 0],
+            [P.z - z0 + RADIUS, 0, -1],
+            [z1 - P.z + RADIUS, 0, 1],
+          ].sort((a, b) => a[0] - b[0])
+          P.x += opts[0][1] * opts[0][0]
+          P.z += opts[0][2] * opts[0][0]
+          continue
+        }
+        dx /= dist
+        dz /= dist
+        P.x = cx + dx * RADIUS
+        P.z = cz + dz * RADIUS
+      }
+    }
+    P.x = Math.max(RADIUS, Math.min(layout.W - RADIUS, P.x))
+    P.z = Math.max(RADIUS, Math.min(layout.D - RADIUS, P.z))
+  }
+
+  useFrame((_, rawDt) => {
+    const dt = Math.min(rawDt, 0.05)
+    const k = input.current
+    const fwd = (k.KeyW || k.ArrowUp || k.padF ? 1 : 0) - (k.KeyS || k.ArrowDown || k.padB ? 1 : 0)
+    const side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0)
+    const turn = (k.ArrowLeft || k.KeyQ || k.padL ? 1 : 0) - (k.ArrowRight || k.KeyE || k.padR ? 1 : 0)
+    if (fwd || side) P.path = []
+    P.yaw += turn * 1.9 * dt
+
+    let moving = false
+    if (P.path.length) {
+      const [tx, tz] = P.path[0]
+      const dx = tx - P.x
+      const dz = tz - P.z
+      const dist = Math.hypot(dx, dz)
+      const step = (prefersReducedMotion ? 6 : 2.6) * dt
+      if (dist <= step) {
+        P.x = tx
+        P.z = tz
+        P.path.shift()
+        if (!P.path.length) solve(false)
+      } else {
+        P.x += (dx / dist) * step
+        P.z += (dz / dist) * step
+        if (!P.lookLock) P.yaw += angDiff(P.yaw, Math.atan2(-dx, -dz)) * ease(5, dt)
+      }
+      moving = true
+    } else if (fwd || side) {
+      const sp = 2.1 * dt
+      const sin = Math.sin(P.yaw)
+      const cos = Math.cos(P.yaw)
+      // forward is (-sin, -cos), right is (cos, -sin)
+      P.x += (-sin * fwd + cos * side) * sp
+      P.z += (-cos * fwd - sin * side) * sp
+      solve(true)
+      moving = true
+    }
+    if (!P.path.length && P.finalYaw != null) {
+      const d = angDiff(P.yaw, P.finalYaw)
+      P.yaw += d * ease(4, dt)
+      if (Math.abs(d) < 0.01) P.finalYaw = null
+    }
+    if (P.lookLock && !P.path.length) P.lookLock = false
+
+    bob.current += moving && !prefersReducedMotion ? dt * 9 : 0
+    // keep a wide enough sideways view on tall phone screens
+    const fov = THREE.MathUtils.clamp((2 * Math.atan(Math.tan((80 * Math.PI) / 360) / camera.aspect) * 180) / Math.PI, 62, 100)
+    if (Math.abs(camera.fov - fov) > 0.1) {
+      camera.fov = fov
+      camera.updateProjectionMatrix()
+    }
+    camera.position.set(P.x, EYE + Math.sin(bob.current) * 0.018, P.z)
+    camera.rotation.set(P.pitch, P.yaw, 0, 'YXZ')
+
+    const r = roomAt(layout, P.x, P.z)
+    if (r.id !== lastRoom.current) {
+      lastRoom.current = r.id
+      onRoom(r.id)
+    }
+    const dot = mapDot.current
+    if (dot) dot.setAttribute('transform', `translate(${P.x} ${P.z}) rotate(${(-P.yaw * 180) / Math.PI})`)
+  })
+  return null
+}
+
+/* ---------- the viewer ---------- */
+
+export default function Interior({ type, title, subtitle, onClose, theme }) {
+  const layout = useMemo(() => layoutFor(type), [type])
+  const [open, setOpen] = useState({})
+  const [hover, setHover] = useState(null)
+  const [room, setRoom] = useState(null)
+  const [help, setHelp] = useState(true)
+  const input = useRef({})
+  const nav = useRef(null)
+  if (!nav.current) nav.current = { x: layout.start.p[0], z: layout.start.p[1], yaw: layout.start.yaw, pitch: -0.05, path: [], finalYaw: null }
+  const drag = useRef(null)
+  const mapDot = useRef()
+  const closeBtn = useRef()
+  const coarse = useCoarsePointer()
+
+  const ctx = useMemo(
+    () => ({
+      open,
+      setHover,
+      toggle: (id) => {
+        setOpen((o) => ({ ...o, [id]: !o[id] }))
+        setHelp(false)
+      },
+    }),
+    [open]
+  )
+
+  const walkTo = (target, toRoom, finalYaw) => {
+    const P = nav.current
+    const from = roomAt(layout, P.x, P.z)
+    const to = toRoom || roomAt(layout, target[0], target[1])
+    // open any doors on the way
+    const doors = [from.door, to.door].filter(Boolean)
+    if (doors.length) setOpen((o) => doors.reduce((m, d) => ({ ...m, [d]: true }), { ...o }))
+    P.path = from.id === to.id ? [target] : route(from, to, target)
+    P.finalYaw = finalYaw ?? null
+    P.lookLock = false
+    setHelp(false)
+  }
+  const goRoom = (r) => walkTo(r.spot, r, r.yaw)
+
+  useEffect(() => {
+    const prev = document.activeElement
+    closeBtn.current?.focus()
+    const down = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+        return
+      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code)) {
+        if (e.target instanceof HTMLElement && e.target.closest('input, select, textarea')) return
+        e.preventDefault()
+        input.current[e.code] = true
+        setHelp(false)
+      }
+    }
+    const up = (e) => {
+      input.current[e.code] = false
+    }
+    const blur = () => (input.current = {})
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+      prev?.focus?.()
+    }
+  }, [onClose])
+
+  /* drag anywhere on the 3D view to look around */
+  const onPointerDown = (e) => {
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+  }
+  const onPointerMove = (e) => {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    const P = nav.current
+    const sens = e.pointerType === 'touch' ? 0.006 : 0.0045
+    P.yaw += (e.clientX - d.x) * sens
+    P.pitch = THREE.MathUtils.clamp(P.pitch + (e.clientY - d.y) * sens * 0.8, -1.2, 1.2)
+    P.finalYaw = null
+    P.lookLock = true
+    d.x = e.clientX
+    d.y = e.clientY
+  }
+  const onPointerUp = (e) => {
+    if (drag.current?.id === e.pointerId) drag.current = null
+  }
+
+  const onFloor = (e) => {
+    if (e.delta > 6) return
+    if (e.intersections[0]?.object !== e.object) return
+    e.stopPropagation()
+    walkTo([e.point.x, e.point.z])
+  }
+
+  const pad = (key) => ({
+    onPointerDown: (e) => {
+      e.preventDefault()
+      input.current[key] = true
+      setHelp(false)
+    },
+    onPointerUp: () => (input.current[key] = false),
+    onPointerLeave: () => (input.current[key] = false),
+    onPointerCancel: () => (input.current[key] = false),
+  })
+
+  const cur = layout.rooms.find((r) => r.id === room)
+  const hoverText = hover ? hover.label(!!open[hover.id]) : null
+  const places = [...layout.rooms.filter((r) => r.id === 'living'), ...layout.rooms.filter((r) => r.id !== 'hall' && r.id !== 'living')]
+
+  return (
+    <div className="viz" role="dialog" aria-modal="true" aria-labelledby="viz-title" data-theme-scene={theme}>
+      <div className="viz__bar">
+        <div className="viz__heading">
+          <p className="viz__eyebrow">Visualize V2</p>
+          <h2 id="viz-title" className="viz__title">
+            {title}
+          </h2>
+          {subtitle && <p className="viz__sub">{subtitle}</p>}
+        </div>
+        <button ref={closeBtn} className="btn btn--sm btn--line viz__close" onClick={onClose}>
+          Close <span aria-hidden="true">✕</span>
+        </button>
+      </div>
+
+      <div
+        className="viz__stage"
+        style={{ cursor: hover ? 'pointer' : drag.current ? 'grabbing' : 'grab' }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
+        <Canvas className="viz__canvas" dpr={[1, 1.5]} camera={{ fov: 70, near: 0.05, far: 60 }} gl={{ antialias: true }} onPointerMissed={() => setHover(null)}>
+          <color attach="background" args={['#cfe2ee']} />
+          <hemisphereLight args={['#ffffff', '#b8a690', 0.85]} />
+          <ambientLight intensity={0.25} />
+          <directionalLight position={[3, 6, -4]} intensity={0.6} />
+          <Ctx.Provider value={ctx}>
+            <Shell layout={layout} onFloor={onFloor} />
+            {layout.items.map((it, i) => (
+              <Place key={i} at={it.at} rot={it.rot}>
+                {KINDS[it.k](it)}
+              </Place>
+            ))}
+            <Walker layout={layout} input={input} nav={nav} onRoom={setRoom} mapDot={mapDot} />
+          </Ctx.Provider>
+        </Canvas>
+
+        <p className={`viz__hover ${hover ? 'is-on' : ''}`} aria-live="polite">
+          {hoverText || ' '}
+        </p>
+        {cur && <p className="viz__room">{cur.name}</p>}
+
+        {help && (
+          <div className="viz__help" onPointerDown={(e) => e.stopPropagation()}>
+            <p>
+              <b>Walk around inside.</b> {coarse ? 'Drag to look around, tap the floor to walk there.' : 'Drag to look around. Walk with W A S D or the arrow keys, or click the floor.'}
+            </p>
+            <p>Click doors, wardrobes, cabinets, the fridge or the TV to open them or switch them on.</p>
+            <button className="link" onClick={() => setHelp(false)}>
+              Got it
+            </button>
+          </div>
+        )}
+
+        {/* mini plan: tap a room to walk there */}
+        <svg className="viz__map" onPointerDown={(e) => e.stopPropagation()} viewBox={`-0.3 -0.3 ${layout.W + 0.6} ${layout.D + 0.6}`} aria-hidden="true">
+          {layout.rooms.map((r) => {
+            const [x0, z0, x1, z1] = r.rect
+            if (r.nook) return null
+            return (
+              <g key={r.id} className={`viz__maproom ${room === r.id ? 'is-here' : ''}`} onClick={() => goRoom(r)}>
+                <rect x={x0} y={z0} width={x1 - x0} height={z1 - z0} />
+                {r.id !== 'hall' && (
+                  <text x={(x0 + x1) / 2} y={(z0 + z1) / 2} textAnchor="middle" dominantBaseline="middle">
+                    {r.name.replace(' & dining', '').replace('Bedroom ', 'Bed ').replace('Master bedroom', 'Master')}
+                  </text>
+                )}
+              </g>
+            )
+          })}
+          <g ref={mapDot}>
+            <path d="M0 0 L-0.55 -0.9 A1 1 0 0 1 0.55 -0.9 Z" className="viz__cone" />
+            <circle r="0.2" className="viz__dot" />
+          </g>
+        </svg>
+
+        {coarse && !help && (
+          <div className="viz__pad" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()}>
+            <button {...pad('padF')}>▲</button>
+            <button {...pad('padL')}>◀</button>
+            <button {...pad('padB')}>▼</button>
+            <button {...pad('padR')}>▶</button>
+          </div>
+        )}
+      </div>
+
+      <nav className="viz__rooms" aria-label="Go to a room">
+        {places.map((r) => (
+          <button key={r.id} className="viz__chip" aria-pressed={room === r.id} onClick={() => goRoom(r)}>
+            {r.name}
+          </button>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
+function useCoarsePointer() {
+  const [c, setC] = useState(false)
+  useEffect(() => {
+    const m = window.matchMedia('(pointer: coarse)')
+    setC(m.matches)
+    const on = () => setC(m.matches)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  return c
+}

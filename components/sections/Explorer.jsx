@@ -1,12 +1,15 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { PROJECT, TYPES, UNITS, allHomes, crore } from '@/lib/content'
 import SceneBoundary from './SceneBoundary'
+import { lockScroll } from '@/lib/smooth'
 
 const Scene = dynamic(() => import('../three/Scene'), { ssr: false })
+const Interior = dynamic(() => import('../three/Interior'), { ssr: false, loading: () => <div className="viz viz--loading">Opening the flat…</div> })
 const HOMES = allHomes()
 const BY_FLOOR = HOMES.reduce((m, h) => ((m[h.floor] ||= []).push(h), m), {})
 const STATUS = { available: 'Available', hold: 'On hold', sold: 'Sold' }
@@ -23,6 +26,8 @@ export default function Explorer({ theme, mounted }) {
   const [homeId, setHomeId] = useState(null)
   const [running, setRunning] = useState(true)
   const [webgl, setWebgl] = useState(true)
+  // Visualize V2: the walk-through of one flat (or a sample of a type)
+  const [tour, setTour] = useState(null)
   const stage = useRef()
   const labels = useRef({})
 
@@ -43,6 +48,17 @@ export default function Explorer({ theme, mounted }) {
     setHomeId(null)
     setHovered(null)
   }
+  const openTour = (h) => webgl && setTour(h ? { type: h.type, home: h } : null)
+  // choosing a flat (in the list, on the plan or by its label) opens it
+  const pickHome = (id) => {
+    setHomeId(id)
+    const h = HOMES.find((x) => x.id === id)
+    if (h) openTour(h)
+  }
+  const sampleOf = (type) => HOMES.find((h) => h.type === type && matches.has(h.id) && h.status === 'available') || HOMES.find((h) => h.type === type)
+  const closeTour = useCallback(() => setTour(null), [])
+  useEffect(() => (tour ? lockScroll() : undefined), [tour])
+
   const back = () => {
     setFloor(null)
     setHomeId(null)
@@ -88,6 +104,11 @@ export default function Explorer({ theme, mounted }) {
                 <input type="checkbox" checked={onlyFree} onChange={(e) => setOnlyFree(e.target.checked)} />
                 <span>Only show available homes</span>
               </label>
+              {bhk !== 'all' && webgl && (
+                <button className="btn btn--sm viz-open" onClick={() => openTour(sampleOf(bhk))}>
+                  Visualize V2: walk inside a {TYPES[bhk].name}
+                </button>
+              )}
               <p className="count" aria-live="polite">
                 <b>{freeCount}</b> available {freeCount === 1 ? 'home matches' : 'homes match'}. Tap a floor to open its plan.
               </p>
@@ -131,7 +152,7 @@ export default function Explorer({ theme, mounted }) {
               <ul className="homes">
                 {floorHomes.map((h) => (
                   <li key={h.id}>
-                    <button className={`home is-${h.status} ${matches.has(h.id) ? '' : 'is-off'}`} aria-pressed={homeId === h.id} onClick={() => setHomeId(h.id)}>
+                    <button className={`home is-${h.status} ${matches.has(h.id) ? '' : 'is-off'}`} aria-pressed={homeId === h.id} onClick={() => pickHome(h.id)}>
                       <span className="home__code">{h.id}</span>
                       <span className="home__type">
                         {TYPES[h.type].name}, {TYPES[h.type].carpet} sq ft
@@ -159,6 +180,11 @@ export default function Explorer({ theme, mounted }) {
                       {TYPES[home.type].carpet} sq ft carpet, {home.facing}. {STATUS[home.status]}.
                     </p>
                     <p className="card__text">{TYPES[home.type].text}</p>
+                    {webgl && (
+                      <button className="btn btn--sm btn--line" onClick={() => openTour(home)}>
+                        Visualize V2: walk inside {home.id}
+                      </button>
+                    )}
                     {home.status === 'available' ? (
                       <a className="btn btn--sm" href={`tel:${PROJECT.phone.replace(/\s/g, '')}`}>
                         Call to reserve {home.id}
@@ -190,9 +216,9 @@ export default function Explorer({ theme, mounted }) {
                 selectedFloor={floor}
                 onFloor={pickFloor}
                 selectedHome={homeId}
-                onPick={setHomeId}
+                onPick={pickHome}
                 labelRefs={labels}
-                running={running}
+                running={running && !tour}
               />
             </SceneBoundary>
           )}
@@ -208,7 +234,7 @@ export default function Explorer({ theme, mounted }) {
                   className={`tag ${h ? `is-${h.status}` : ''}`}
                   tabIndex={-1}
                   aria-hidden="true"
-                  onClick={() => h && setHomeId(h.id)}
+                  onClick={() => h && pickHome(h.id)}
                 >
                   {h ? (
                     <>
@@ -226,6 +252,19 @@ export default function Explorer({ theme, mounted }) {
           )}
         </div>
       </div>
+      {tour &&
+        createPortal(
+          <SceneBoundary onFail={closeTour} fallback={null}>
+            <Interior
+              type={tour.type}
+              theme={theme}
+              title={tour.home ? `Flat ${tour.home.id}, ${TYPES[tour.type].name}` : `${TYPES[tour.type].name} sample flat`}
+              subtitle={tour.home ? `Floor ${tour.home.floor}, ${tour.home.facing}. ${TYPES[tour.type].carpet} sq ft carpet, ${crore(tour.home.price)}. ${STATUS[tour.home.status]}.` : null}
+              onClose={closeTour}
+            />
+          </SceneBoundary>,
+          document.body
+        )}
     </section>
   )
 }

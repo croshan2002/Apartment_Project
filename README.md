@@ -22,6 +22,11 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
   - **Hover a floor** and it slides out like a drawer.
   - **Click a floor** (or pick one from the list) and the floors above lift away while the camera turns from the isometric view to a straight-down plan. The flats flatten into a floor plan with walls and room partitions, and each flat gets a label with its number, type and price.
   - Tap a flat on the plan or in the list for its price, facing and status, then call to reserve it.
+- **Visualize V2, walk inside a flat**: choosing a flat (on the plan, its label or in the list) opens a first-person 3D walk-through of that 2 BHK or 3 BHK. Picking 2 BHK or 3 BHK in the filter also offers a walk-through of a sample flat of that type.
+  - Drag to look around; walk with W A S D / arrow keys, by clicking the floor, or with the on-screen pad on phones.
+  - Jump to any room from the room buttons or the mini plan; doors on the way open by themselves.
+  - Click doors, wardrobes, kitchen cabinets, the TV cabinet and the shoe cupboard to open them, open the fridge (its light comes on) and switch the TV on.
+  - Esc or Close returns to the floor plan.
   - Use the arrows to move a floor up or down, or **Back to the tower** to return.
 - **Filters**: 2 BHK / 3 BHK, a budget slider and "only available". Flats that don't match fade out on the tower and on the plans, and the count updates.
 - **Two kinds of home** with carpet areas and price ranges, a **payment plan**, location with distances, amenities, FAQ and footer.
@@ -37,6 +42,7 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
 | Drawer floors on hover; floors above the chosen one (and the roof) lift and hide | `Floor`, `Podium` |
 | Data-driven colouring from one availability table, shared by the 3D model, the lists and the JSON-LD | `lib/content.js` |
 | HTML flat labels projected onto the plan every frame | `Rig`, `components/sections/Explorer.jsx` |
+| First-person walk-through: data-driven layouts, wall/furniture colliders, room-to-room routing through doorways, hinged doors and a canvas-texture TV | `lib/interiors.js`, `components/three/Interior.jsx` |
 
 ## SEO / AEO / GEO
 
