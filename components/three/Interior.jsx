@@ -1,9 +1,14 @@
 'use client'
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
+import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
+import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
-import { DOOR_H, WALL_H, WALL_T, colliders, layoutFor, roomAt, route } from '@/lib/interiors'
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
+import { DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
+import { fabric, grain, marble, painting, plaster, tiled, tiles, view, woodFloor } from './textures'
 import { prefersReducedMotion } from '@/lib/store'
 
 /*
@@ -21,13 +26,74 @@ const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 const Ctx = createContext(null)
 const useInterior = () => useContext(Ctx)
 
+/* ---------- finishes the visitor can change ---------- */
+
+export const WALL_SWATCHES = [
+  ['#ece6dc', 'Ivory'],
+  ['#f7f6f2', 'White'],
+  ['#e6d6bf', 'Beige'],
+  ['#d3e1e8', 'Sky'],
+  ['#d9e5d2', 'Mint'],
+  ['#f0d8cf', 'Blush'],
+  ['#efe0a6', 'Butter'],
+  ['#cdbfe0', 'Lavender'],
+  ['#9fb4c7', 'Blue grey'],
+  ['#a9b89c', 'Olive'],
+  ['#d28f73', 'Terracotta'],
+  ['#5e6876', 'Charcoal'],
+]
+export const SOFA_SWATCHES = [
+  ['#5b6b7a', 'Slate'],
+  ['#2f3f57', 'Navy'],
+  ['#8a3b3b', 'Maroon'],
+  ['#c89a52', 'Mustard'],
+  ['#2f5d50', 'Bottle green'],
+  ['#d9cfbe', 'Cream'],
+  ['#6b4f7a', 'Plum'],
+  ['#2a2c30', 'Black'],
+]
+export const BED_SWATCHES = [
+  ['#7d9cc0', 'Denim'],
+  ['#c08a6a', 'Rust'],
+  ['#8fb08a', 'Sage'],
+  ['#ebe6dc', 'White'],
+  ['#d7a7a7', 'Rose'],
+  ['#3e4a61', 'Midnight'],
+  ['#e3c36d', 'Marigold'],
+  ['#9b7bb0', 'Lilac'],
+]
+export const CABINET_SWATCHES = [
+  ['#f3efe7', 'White'],
+  ['#ddd4c5', 'Linen'],
+  ['#9aa89a', 'Sage'],
+  ['#5d6873', 'Slate'],
+  ['#2e3a4b', 'Navy'],
+  ['#c99c6c', 'Oak', true],
+  ['#7a5235', 'Walnut', true],
+]
+export const FLOOR_OPTIONS = [
+  ['classic', 'Tiles + wood'],
+  ['oak', 'Oak wood'],
+  ['walnut', 'Walnut wood'],
+  ['marble', 'White marble'],
+  ['grey', 'Grey tiles'],
+]
+export const DEFAULT_FINISH = { wallAll: '#ece6dc', walls: {}, sofa: '#5b6b7a', bed: {}, cabinet: { c: '#f3efe7', grain: false }, floor: 'classic' }
+
+/* cupboard fronts follow the chosen cabinet finish */
+function useCabinet() {
+  const { finish } = useInterior()
+  const map = finish.cabinet.grain ? grain() : null
+  return { c: finish.cabinet.c, map, inner: finish.cabinet.grain ? finish.cabinet.c : '#e9e3d8' }
+}
+
 /* ---------- small building blocks ---------- */
 
-function B({ p, s, c = '#ddd', r = 0.7, m = 0, e, ei = 0, ...rest }) {
+function B({ p, s, c = '#ddd', r = 0.7, m = 0, e, ei = 0, map = null, shadow = true, ...rest }) {
   return (
-    <mesh position={p} {...rest}>
+    <mesh position={p} castShadow={shadow} receiveShadow {...rest}>
       <boxGeometry args={s} />
-      <meshStandardMaterial color={c} roughness={r} metalness={m} emissive={e || '#000'} emissiveIntensity={ei} />
+      <meshStandardMaterial color={c} roughness={r} metalness={m} emissive={e || '#000'} emissiveIntensity={ei} map={map} />
     </mesh>
   )
 }
@@ -41,28 +107,29 @@ function Place({ at, rot = 0, y = 0, children }) {
 }
 
 /* things you can click: report hover, toggle on click (ignoring drags) */
-function useClickable(id, label) {
+function useClickable(id, label, state) {
   const { open, toggle, setHover } = useInterior()
-  const isOpen = !!open[id]
+  const isOpen = state ? state.on : !!open[id]
   return {
     isOpen,
     handlers: {
       onPointerOver: (e) => {
         e.stopPropagation()
-        setHover({ id, label })
+        setHover({ id, label, state: state?.key })
       },
       onPointerOut: () => setHover(null),
       onClick: (e) => {
         e.stopPropagation()
         if (e.delta > 6) return
-        toggle(id)
+        if (state) state.toggle()
+        else toggle(id)
       },
     },
   }
 }
 
 /* a door panel hinged on a vertical edge; it swings toward local +z */
-function Hinged({ id, label, pos, rotY = 0, s = 1, w, h, t = 0.03, c = '#f3efe7', handle = '#9aa0a8', amount = 0.92 }) {
+function Hinged({ id, label, pos, rotY = 0, s = 1, w, h, t = 0.03, c = '#f3efe7', map = null, handle = '#9aa0a8', amount = 0.92 }) {
   const g = useRef()
   const { isOpen, handlers } = useClickable(id, (o) => `${o ? 'Close' : 'Open'} ${label}`)
   useFrame((_, dt) => {
@@ -73,9 +140,9 @@ function Hinged({ id, label, pos, rotY = 0, s = 1, w, h, t = 0.03, c = '#f3efe7'
   return (
     <group position={pos} rotation-y={rotY}>
       <group ref={g}>
-        <mesh position={[(s * w) / 2, h / 2, t / 2]} {...handlers}>
+        <mesh position={[(s * w) / 2, h / 2, t / 2]} castShadow receiveShadow {...handlers}>
           <boxGeometry args={[w - 0.004, h, t]} />
-          <meshStandardMaterial color={c} roughness={0.55} />
+          <meshStandardMaterial color={c} roughness={0.5} map={map} />
         </mesh>
         <mesh position={[s * (w - 0.07), h / 2, t + 0.015]} {...handlers}>
           <boxGeometry args={[0.018, Math.min(0.22, h * 0.4), 0.025]} />
@@ -87,30 +154,35 @@ function Hinged({ id, label, pos, rotY = 0, s = 1, w, h, t = 0.03, c = '#f3efe7'
 }
 
 /* an open-fronted box (cupboard carcass) so you can see inside once the doors swing */
-function Carcass({ w, h, d, c = '#efe9df', inner = '#e6dfd3', y = 0 }) {
+function Carcass({ w, h, d, c = '#efe9df', inner = '#e6dfd3', y = 0, map = null }) {
   const t = 0.025
   return (
     <group position={[0, y, 0]}>
-      <B p={[0, h / 2, -d / 2 + t / 2]} s={[w, h, t]} c={inner} />
-      <B p={[-w / 2 + t / 2, h / 2, 0]} s={[t, h, d]} c={c} />
-      <B p={[w / 2 - t / 2, h / 2, 0]} s={[t, h, d]} c={c} />
-      <B p={[0, h - t / 2, 0]} s={[w, t, d]} c={c} />
-      <B p={[0, t / 2, 0]} s={[w, t, d]} c={c} />
+      <B p={[0, h / 2, -d / 2 + t / 2]} s={[w, h, t]} c={inner} map={map} />
+      <B p={[-w / 2 + t / 2, h / 2, 0]} s={[t, h, d]} c={c} map={map} />
+      <B p={[w / 2 - t / 2, h / 2, 0]} s={[t, h, d]} c={c} map={map} />
+      <B p={[0, h - t / 2, 0]} s={[w, t, d]} c={c} map={map} />
+      <B p={[0, t / 2, 0]} s={[w, t, d]} c={c} map={map} />
     </group>
   )
 }
 
 /* ---------- furniture ---------- */
 
-function Bed({ color = '#7d9cc0' }) {
+function Bed({ color = '#7d9cc0', room }) {
+  const { finish } = useInterior()
+  const cover = finish.bed[room] || color
+  const f = fabric()
+  const wood = grain()
   return (
     <group>
-      <B p={[0, 0.16, 0]} s={[1.5, 0.3, 2.0]} c="#6b4f3a" r={0.6} />
-      <B p={[0, 0.41, 0.02]} s={[1.42, 0.2, 1.92]} c="#f5f3ef" r={0.9} />
-      <B p={[0, 0.6, -0.97]} s={[1.56, 1.2, 0.08]} c="#5a4230" r={0.6} />
-      <B p={[-0.35, 0.56, -0.72]} s={[0.55, 0.12, 0.34]} c="#ffffff" r={0.9} />
-      <B p={[0.35, 0.56, -0.72]} s={[0.55, 0.12, 0.34]} c="#ffffff" r={0.9} />
-      <B p={[0, 0.53, 0.35]} s={[1.46, 0.06, 1.25]} c={color} r={0.9} />
+      <B p={[0, 0.16, 0]} s={[1.5, 0.3, 2.0]} c="#7a5a40" r={0.55} map={wood} />
+      <B p={[0, 0.41, 0.02]} s={[1.42, 0.2, 1.92]} c="#f5f3ef" r={0.95} map={f} />
+      <B p={[0, 0.62, -0.97]} s={[1.56, 1.24, 0.08]} c={cover} r={0.95} map={f} />
+      <B p={[-0.35, 0.56, -0.72]} s={[0.55, 0.12, 0.34]} c="#ffffff" r={0.95} map={f} />
+      <B p={[0.35, 0.56, -0.72]} s={[0.55, 0.12, 0.34]} c="#ffffff" r={0.95} map={f} />
+      <B p={[0, 0.53, 0.35]} s={[1.48, 0.07, 1.28]} c={cover} r={0.95} map={f} />
+      <B p={[0, 0.58, 0.85]} s={[1.5, 0.04, 0.3]} c="#ffffff" r={0.95} map={f} />
     </group>
   )
 }
@@ -123,10 +195,11 @@ function Wardrobe({ id, w = 1.2, label = 'wardrobe' }) {
     const n = Math.floor((w - 0.12) / 0.09)
     return Array.from({ length: n }, (_, i) => ({ x: -w / 2 + 0.09 + i * 0.09, c: cols[(i * 5) % cols.length], len: 0.75 + ((i * 7) % 4) * 0.08 }))
   }, [w])
+  const cab = useCabinet()
   return (
     <group>
-      <Carcass w={w} h={h} d={d} />
-      <B p={[0, 1.72, 0]} s={[w - 0.05, 0.025, d - 0.04]} c="#e6dfd3" />
+      <Carcass w={w} h={h} d={d} c={cab.c} inner={cab.inner} map={cab.map} />
+      <B p={[0, 1.72, 0]} s={[w - 0.05, 0.025, d - 0.04]} c={cab.inner} map={cab.map} />
       <mesh position={[0, 1.6, 0]} rotation-z={Math.PI / 2}>
         <cylinderGeometry args={[0.012, 0.012, w - 0.06, 8]} />
         <meshStandardMaterial color="#b9bec6" metalness={0.8} roughness={0.3} />
@@ -138,24 +211,28 @@ function Wardrobe({ id, w = 1.2, label = 'wardrobe' }) {
       <B p={[-w / 4, 1.8, 0]} s={[0.3, 0.12, 0.35]} c="#d8c3a5" r={0.95} />
       <B p={[w / 4, 1.8, 0]} s={[0.3, 0.16, 0.35]} c="#8e8d8a" r={0.95} />
       <B p={[0, 0.2, 0.02]} s={[w - 0.06, 0.34, d - 0.06]} c="#d9d1c3" />
-      <Hinged id={id} label={label} pos={[-w / 2, 0.02, d / 2]} s={1} w={w / 2} h={h - 0.04} />
-      <Hinged id={id} label={label} pos={[w / 2, 0.02, d / 2]} s={-1} w={w / 2} h={h - 0.04} />
+      <Hinged id={id} label={label} pos={[-w / 2, 0.02, d / 2]} s={1} w={w / 2} h={h - 0.04} c={cab.c} map={cab.map} />
+      <Hinged id={id} label={label} pos={[w / 2, 0.02, d / 2]} s={-1} w={w / 2} h={h - 0.04} c={cab.c} map={cab.map} />
     </group>
   )
 }
 
 function Sofa() {
-  const c = '#5b6b7a'
+  const { finish } = useInterior()
+  const c = finish.sofa
+  const seat = useMemo(() => '#' + new THREE.Color(c).offsetHSL(0, 0, 0.05).getHexString(), [c])
+  const f = fabric()
   return (
     <group>
-      <B p={[0, 0.22, 0.05]} s={[2.2, 0.4, 0.8]} c={c} r={0.95} />
-      <B p={[0, 0.62, -0.33]} s={[2.2, 0.5, 0.22]} c={c} r={0.95} />
-      <B p={[-1.02, 0.5, 0.05]} s={[0.16, 0.32, 0.8]} c={c} r={0.95} />
-      <B p={[1.02, 0.5, 0.05]} s={[0.16, 0.32, 0.8]} c={c} r={0.95} />
-      <B p={[-0.47, 0.46, 0.1]} s={[0.9, 0.1, 0.62]} c="#6c7d8d" r={0.95} />
-      <B p={[0.47, 0.46, 0.1]} s={[0.9, 0.1, 0.62]} c="#6c7d8d" r={0.95} />
-      <B p={[-0.7, 0.62, -0.15]} s={[0.4, 0.34, 0.12]} c="#e2b04a" r={0.95} rotation-x={-0.2} />
-      <B p={[0.75, 0.62, -0.15]} s={[0.4, 0.34, 0.12]} c="#e9e4da" r={0.95} rotation-x={-0.2} />
+      <B p={[0, 0.06, 0.05]} s={[2.1, 0.1, 0.72]} c="#2b2622" r={0.6} />
+      <B p={[0, 0.25, 0.05]} s={[2.2, 0.3, 0.8]} c={c} r={0.95} map={f} />
+      <B p={[0, 0.64, -0.33]} s={[2.2, 0.52, 0.22]} c={c} r={0.95} map={f} />
+      <B p={[-1.02, 0.5, 0.05]} s={[0.16, 0.32, 0.8]} c={c} r={0.95} map={f} />
+      <B p={[1.02, 0.5, 0.05]} s={[0.16, 0.32, 0.8]} c={c} r={0.95} map={f} />
+      <B p={[-0.47, 0.46, 0.1]} s={[0.9, 0.12, 0.62]} c={seat} r={0.95} map={f} />
+      <B p={[0.47, 0.46, 0.1]} s={[0.9, 0.12, 0.62]} c={seat} r={0.95} map={f} />
+      <B p={[-0.7, 0.64, -0.15]} s={[0.4, 0.34, 0.12]} c="#e2b04a" r={0.95} map={f} rotation-x={-0.2} />
+      <B p={[0.75, 0.64, -0.15]} s={[0.4, 0.34, 0.12]} c="#e9e4da" r={0.95} map={f} rotation-x={-0.2} />
     </group>
   )
 }
@@ -272,9 +349,10 @@ function ShoeCabinet({ id }) {
   const w = 1.0
   const h = 1.0
   const d = 0.4
+  const cab = useCabinet()
   return (
     <group>
-      <Carcass w={w} h={h} d={d} c="#d7cbb8" inner="#cfc2ad" />
+      <Carcass w={w} h={h} d={d} c={cab.c} inner={cab.inner} map={cab.map} />
       <B p={[0, 0.5, 0]} s={[w - 0.05, 0.02, d - 0.04]} c="#cfc2ad" />
       {[-0.3, 0, 0.3].map((x, i) => (
         <group key={i}>
@@ -288,8 +366,8 @@ function ShoeCabinet({ id }) {
         <cylinderGeometry args={[0.07, 0.06, 0.2, 14]} />
         <meshStandardMaterial color="#3e6259" />
       </mesh>
-      <Hinged id={id} label="shoe cupboard" pos={[-w / 2, 0.02, d / 2]} s={1} w={w / 2} h={h - 0.04} c="#e9e0d2" />
-      <Hinged id={id} label="shoe cupboard" pos={[w / 2, 0.02, d / 2]} s={-1} w={w / 2} h={h - 0.04} c="#e9e0d2" />
+      <Hinged id={id} label="shoe cupboard" pos={[-w / 2, 0.02, d / 2]} s={1} w={w / 2} h={h - 0.04} c={cab.c} map={cab.map} />
+      <Hinged id={id} label="shoe cupboard" pos={[w / 2, 0.02, d / 2]} s={-1} w={w / 2} h={h - 0.04} c={cab.c} map={cab.map} />
     </group>
   )
 }
@@ -297,13 +375,18 @@ function ShoeCabinet({ id }) {
 /* kitchen counter with sink, hob and wall cabinets */
 function Counter({ id, w = 2, n = 3 }) {
   const doorW = w / n
+  const cab = useCabinet()
   return (
     <group>
-      <B p={[0, 0.44, 0]} s={[w, 0.86, 0.6]} c="#e9e4dc" />
+      <B p={[0, 0.05, 0.03]} s={[w, 0.1, 0.54]} c="#2b2622" />
+      <B p={[0, 0.48, 0]} s={[w, 0.78, 0.6]} c={cab.c} map={cab.map} />
       {Array.from({ length: n }, (_, i) => (
-        <B key={i} p={[-w / 2 + doorW * (i + 0.5), 0.44, 0.302]} s={[doorW - 0.02, 0.8, 0.005]} c="#dcd5ca" />
+        <group key={i}>
+          <B p={[-w / 2 + doorW * (i + 0.5), 0.48, 0.302]} s={[doorW - 0.02, 0.74, 0.006]} c={cab.c} map={cab.map} />
+          <B p={[-w / 2 + doorW * (i + 0.5), 0.8, 0.31]} s={[0.16, 0.015, 0.02]} c="#8b9097" m={0.8} r={0.3} />
+        </group>
       ))}
-      <B p={[0, 0.89, 0.01]} s={[w + 0.02, 0.04, 0.62]} c="#2f3236" r={0.25} />
+      <B p={[0, 0.89, 0.01]} s={[w + 0.02, 0.04, 0.62]} c="#2f3236" r={0.18} m={0.1} />
       {/* sink */}
       <B p={[-w / 2 + 0.45, 0.905, 0.02]} s={[0.5, 0.012, 0.38]} c="#a9b0b8" m={0.8} r={0.3} />
       <mesh position={[-w / 2 + 0.45, 1.05, -0.2]}>
@@ -327,7 +410,7 @@ function Counter({ id, w = 2, n = 3 }) {
       <B p={[0, 1.2, -0.295]} s={[w, 0.56, 0.01]} c="#cfe0e3" r={0.3} />
       {/* wall cabinets: open each door to see the dishes */}
       <group position={[0, 1.48, -0.125]}>
-        <Carcass w={w} h={0.72} d={0.35} c="#f3efe7" inner="#e9e3d8" />
+        <Carcass w={w} h={0.72} d={0.35} c={cab.c} inner={cab.inner} map={cab.map} />
         <B p={[0, 0.36, 0]} s={[w - 0.05, 0.02, 0.31]} c="#e9e3d8" />
         {Array.from({ length: n }, (_, i) => {
           const cx = -w / 2 + doorW * (i + 0.5)
@@ -348,7 +431,7 @@ function Counter({ id, w = 2, n = 3 }) {
               {[0, 1].map((k) => (
                 <B key={k} p={[-doorW / 6 + k * 0.16, 0.45, 0]} s={[0.12, 0.16 - k * 0.03, 0.12]} c={['#d65f4c', '#5d8a66'][(i + k) % 2]} />
               ))}
-              <Hinged id={`${id}-${i}`} label="kitchen cabinet" pos={[i % 2 ? doorW / 2 : -doorW / 2, 0.01, 0.175]} s={i % 2 ? -1 : 1} w={doorW} h={0.7} />
+              <Hinged id={`${id}-${i}`} label="kitchen cabinet" pos={[i % 2 ? doorW / 2 : -doorW / 2, 0.01, 0.175]} s={i % 2 ? -1 : 1} w={doorW} h={0.7} c={cab.c} map={cab.map} />
             </group>
           )
         })}
@@ -369,7 +452,7 @@ function Fridge({ id }) {
     if (glow.current) glow.current.emissiveIntensity = THREE.MathUtils.lerp(glow.current.emissiveIntensity, k * 0.9, ease(6, dt))
     if (lamp.current) lamp.current.intensity = THREE.MathUtils.lerp(lamp.current.intensity, k * 1.6, ease(6, dt))
   })
-  const steel = '#c9ced4'
+  const steel = '#a9b0b8'
   const t = 0.03
   return (
     <group position={[0, 0, -0.01]}>
@@ -408,7 +491,7 @@ function Fridge({ id }) {
       </mesh>
       <B p={[0.1, 1.7, 0]} s={[0.3, 0.12, 0.25]} c="#6db3d6" />
       <pointLight ref={lamp} position={[0, 1.45, 0.05]} intensity={0} distance={1.6} color="#e8f4ff" />
-      <Hinged id={id} label="fridge" pos={[-w / 2, 0.12, d / 2]} s={1} w={w} h={h - 0.12} t={0.05} c="#d3d8dd" handle="#7c838c" amount={0.85} />
+      <Hinged id={id} label="fridge" pos={[-w / 2, 0.12, d / 2]} s={1} w={w} h={h - 0.12} t={0.05} c="#b7bec6" handle="#5d636b" amount={0.85} />
     </group>
   )
 }
@@ -540,8 +623,21 @@ function TvUnit({ id }) {
   )
 }
 
+function Art({ seed = 1, w = 0.9 }) {
+  const h = w * 0.68
+  return (
+    <group position={[0, 1.75, 0.02]}>
+      <B p={[0, 0, -0.01]} s={[w + 0.06, h + 0.06, 0.03]} c="#2a2420" r={0.5} />
+      <mesh position={[0, 0, 0.006]}>
+        <planeGeometry args={[w, h]} />
+        <meshStandardMaterial map={painting(seed)} roughness={0.8} />
+      </mesh>
+    </group>
+  )
+}
+
 const KINDS = {
-  bed: (it) => <Bed color={it.color} />,
+  bed: (it) => <Bed color={it.color} room={it.room} />,
   wardrobe: (it) => <Wardrobe id={it.id} w={it.w} />,
   sofa: () => <Sofa />,
   coffee: () => <Coffee />,
@@ -553,58 +649,118 @@ const KINDS = {
   shoe: (it) => <ShoeCabinet id={it.id} />,
   side: () => <SideTable />,
   plant: () => <Plant />,
+  art: (it) => <Art seed={it.seed} w={it.w} />,
 }
 
-/* ---------- the shell: floors, walls, doors, windows, lights ---------- */
+/* ---------- the shell: floors, walls, doors, windows ---------- */
 
-const FLOORS = { tile: '#e4ddd2', wood: '#b88a5f' }
+function floorLook(room, style) {
+  const pick = style === 'classic' ? (room.floor === 'wood' ? 'oak' : 'warmtile') : style
+  switch (pick) {
+    case 'oak':
+      return { tex: woodFloor('oak'), m: 2, r: 0.5 }
+    case 'walnut':
+      return { tex: woodFloor('walnut'), m: 2, r: 0.45 }
+    case 'marble':
+      return { tex: marble(), m: 1.2, r: 0.12 }
+    case 'grey':
+      return { tex: tiles('grey'), m: 1.2, r: 0.3 }
+    default:
+      return { tex: tiles('warm'), m: 1.2, r: 0.28 }
+  }
+}
+
+function Floor({ room, style, onFloor }) {
+  const [x0, z0, x1, z1] = room.rect
+  const look = floorLook(room, style)
+  const map = useMemo(() => tiled(look.tex, x1 - x0, z1 - z0, look.m), [look.tex, look.m, x0, x1, z0, z1])
+  useEffect(() => () => map.dispose(), [map])
+  return (
+    <mesh rotation-x={-Math.PI / 2} position={[(x0 + x1) / 2, 0, (z0 + z1) / 2]} receiveShadow onClick={onFloor}>
+      <planeGeometry args={[x1 - x0, z1 - z0]} />
+      <meshStandardMaterial map={map} roughness={look.r} />
+    </mesh>
+  )
+}
+
+/* one material per room, so each room's walls can take their own paint */
+function useWallMaterials(layout, finish) {
+  const mats = useMemo(() => {
+    const m = {}
+    const map = plaster().clone()
+    map.repeat.set(4, 3)
+    map.needsUpdate = true
+    layout.rooms.forEach((r) => {
+      if (!r.nook) m[r.id] = new THREE.MeshStandardMaterial({ roughness: 0.92, map })
+    })
+    return m
+  }, [layout])
+  Object.entries(mats).forEach(([id, mat]) => mat.color.set(finish.walls[id] || finish.wallAll))
+  useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats])
+  return mats
+}
+
+function wallFaces(layout, mats, s) {
+  const alongX = s.z0 === s.z1
+  const cx = (s.x0 + s.x1) / 2
+  const cz = (s.z0 + s.z1) / 2
+  if (alongX) {
+    const plus = mats[paintRoomAt(layout, cx, cz + 0.2)]
+    const minus = mats[paintRoomAt(layout, cx, cz - 0.2)]
+    return [plus, plus, plus, plus, plus, minus]
+  }
+  const plus = mats[paintRoomAt(layout, cx + 0.2, cz)]
+  const minus = mats[paintRoomAt(layout, cx - 0.2, cz)]
+  return [plus, minus, plus, plus, plus, plus]
+}
 
 function Shell({ layout, onFloor }) {
   const { W, D } = layout
-  const wallMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#f2efe9', roughness: 0.92 }), [])
+  const { finish, night } = useInterior()
+  const mats = useWallMaterials(layout, finish)
+  const skirt = useMemo(() => new THREE.MeshStandardMaterial({ color: '#f8f6f1', roughness: 0.5 }), [])
   return (
     <group>
-      {layout.rooms.map((r) => {
-        if (r.nook) return null
-        const [x0, z0, x1, z1] = r.rect
-        return (
-          <mesh key={r.id} rotation-x={-Math.PI / 2} position={[(x0 + x1) / 2, 0, (z0 + z1) / 2]} onClick={onFloor}>
-            <planeGeometry args={[x1 - x0, z1 - z0]} />
-            <meshStandardMaterial color={FLOORS[r.floor]} roughness={r.floor === 'tile' ? 0.35 : 0.6} />
-          </mesh>
-        )
-      })}
-      {/* skirting under the whole flat so there are no gaps under walls */}
+      {layout.rooms.map((r) => (r.nook ? null : <Floor key={r.id} room={r} style={finish.floor} onFloor={onFloor} />))}
+      {/* under the whole flat so there are no gaps under walls */}
       <mesh rotation-x={-Math.PI / 2} position={[W / 2, -0.002, D / 2]}>
         <planeGeometry args={[W + 0.2, D + 0.2]} />
         <meshStandardMaterial color="#cdbfae" />
       </mesh>
       {/* the landing outside the main door */}
-      <mesh rotation-x={-Math.PI / 2} position={[2, 0, D + 1.2]}>
+      <mesh rotation-x={-Math.PI / 2} position={[2, 0, D + 1.2]} receiveShadow>
         <planeGeometry args={[4, 2.4]} />
-        <meshStandardMaterial color="#9d9890" />
+        <meshStandardMaterial map={useMemo(() => tiled(tiles('grey'), 4, 2.4, 1.2), [])} roughness={0.4} />
       </mesh>
       <B p={[2, WALL_H / 2, D + 2.3]} s={[4, WALL_H, 0.1]} c="#c9c3b8" />
-      <B p={[3.4, 1.05, D + 2.24]} s={[1.0, 2.1, 0.02]} c="#b5ab9b" />
-      <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]}>
+      <B p={[3.4, 1.05, D + 2.24]} s={[1.0, 2.1, 0.02]} c="#8d7f6c" />
+      <pointLight position={[2, 2.5, D + 1.2]} intensity={night ? 3 : 1.5} distance={4} color="#ffe8c4" />
+      <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]} receiveShadow>
         <planeGeometry args={[W + 0.2, D + 0.2]} />
         <meshStandardMaterial color="#fbfaf7" roughness={1} />
       </mesh>
       {layout.walls.map((s, i) => {
-        const along = s.x1 - s.x0 > 0
+        const along = s.z0 === s.z1
         const len = along ? s.x1 - s.x0 : s.z1 - s.z0
+        const pos = [(s.x0 + s.x1) / 2, WALL_H / 2, (s.z0 + s.z1) / 2]
         return (
-          <mesh key={i} material={wallMat} position={[(s.x0 + s.x1) / 2, WALL_H / 2, (s.z0 + s.z1) / 2]}>
-            <boxGeometry args={along ? [len + WALL_T, WALL_H, WALL_T] : [WALL_T, WALL_H, len + WALL_T]} />
-          </mesh>
+          <group key={i}>
+            <mesh material={wallFaces(layout, mats, s)} position={pos} castShadow receiveShadow>
+              <boxGeometry args={along ? [len + WALL_T, WALL_H, WALL_T] : [WALL_T, WALL_H, len + WALL_T]} />
+            </mesh>
+            {/* skirting board on both faces */}
+            <mesh material={skirt} position={[pos[0], 0.045, pos[2]]} receiveShadow>
+              <boxGeometry args={along ? [len + WALL_T, 0.09, WALL_T + 0.026] : [WALL_T + 0.026, 0.09, len + WALL_T]} />
+            </mesh>
+          </group>
         )
       })}
       {layout.lintels.map((s, i) => {
-        const along = s.x1 - s.x0 > 0
+        const along = s.z0 === s.z1
         const len = along ? s.x1 - s.x0 : s.z1 - s.z0
         const h = WALL_H - DOOR_H
         return (
-          <mesh key={`l${i}`} material={wallMat} position={[(s.x0 + s.x1) / 2, DOOR_H + h / 2, (s.z0 + s.z1) / 2]}>
+          <mesh key={`l${i}`} material={wallFaces(layout, mats, s)} position={[(s.x0 + s.x1) / 2, DOOR_H + h / 2, (s.z0 + s.z1) / 2]} castShadow receiveShadow>
             <boxGeometry args={along ? [len, h, WALL_T] : [WALL_T, h, len]} />
           </mesh>
         )
@@ -626,34 +782,30 @@ function Shell({ layout, onFloor }) {
             h={DOOR_H - 0.01}
             t={0.045}
             c={d.main ? '#7a5537' : '#f6f3ee'}
+            map={d.main ? grain() : null}
             handle={d.main ? '#d6b56d' : '#9aa0a8'}
           />
         )
       })}
       {layout.windows.map((w, i) => (
-        <Window key={i} w={w} />
+        <Window key={i} w={w} night={night} />
       ))}
-      {/* ceiling lights, one per room */}
-      {layout.rooms.map((r) => {
-        const [x0, z0, x1, z1] = r.rect
-        if (r.nook) return null
-        const cx = (x0 + x1) / 2
-        const cz = (z0 + z1) / 2
-        return (
-          <group key={`light${r.id}`} position={[cx, WALL_H - 0.02, cz]}>
-            <mesh rotation-x={Math.PI / 2}>
-              <circleGeometry args={[0.18, 24]} />
-              <meshStandardMaterial color="#fff" emissive="#fff4dc" emissiveIntensity={1.2} side={THREE.DoubleSide} />
-            </mesh>
-            <pointLight position={[0, -0.3, 0]} intensity={r.id === 'hall' ? 2.5 : 5} distance={r.id === 'living' ? 9 : 6} decay={1.6} color="#fff1dc" />
-          </group>
-        )
-      })}
     </group>
   )
 }
 
-function Window({ w }) {
+function Curtain({ x, h, c = '#e9e1d3' }) {
+  const f = fabric()
+  return (
+    <group position={[x, 0, 0.12]}>
+      {[-0.12, -0.04, 0.04, 0.12].map((dx, i) => (
+        <B key={i} p={[dx, -h / 2, i % 2 ? 0.02 : -0.01]} s={[0.1, h, 0.03]} c={c} r={1} map={f} />
+      ))}
+    </group>
+  )
+}
+
+function Window({ w, night }) {
   const len = w.b - w.a
   const h = w.y1 - w.y0
   const c = (w.a + w.b) / 2
@@ -661,27 +813,142 @@ function Window({ w }) {
   const off = (WALL_T / 2 + 0.004) * w.inward
   const pos = w.axis === 'x' ? [c, w.y0 + h / 2, w.at + off] : [w.at + off, w.y0 + h / 2, c]
   const rotY = w.axis === 'x' ? (w.inward > 0 ? 0 : Math.PI) : w.inward > 0 ? Math.PI / 2 : -Math.PI / 2
+  const area = useRef()
+  // a different slice of the view through each window
+  const map = useMemo(() => {
+    const t = view(night).clone()
+    const k = Math.min(1, len / 4.5)
+    t.repeat.set(k, Math.min(1, (h / 2.3) * 0.85))
+    t.offset.set(((w.a * 0.137) % (1 - k)) || 0, 0.06)
+    t.needsUpdate = true
+    return t
+  }, [night, len, h, w.a])
+  useEffect(() => () => map.dispose(), [map])
+  useFrame((_, dt) => {
+    if (area.current) area.current.intensity = THREE.MathUtils.lerp(area.current.intensity, night ? 0 : 3.2, ease(4, dt))
+  })
+  const topY = WALL_H - 0.06 - (w.y0 + h / 2)
   return (
     <group position={pos} rotation-y={rotY}>
       <mesh>
         <planeGeometry args={[len, h]} />
-        <meshBasicMaterial color="#cfe6f5" toneMapped={false} />
+        <meshBasicMaterial map={map} toneMapped={false} />
       </mesh>
-      {/* distant skyline and trees, so it reads as a view */}
-      <mesh position={[0, -h / 2 + h * 0.18, 0.001]}>
-        <planeGeometry args={[len, h * 0.36]} />
-        <meshBasicMaterial color="#9cc3a0" toneMapped={false} />
-      </mesh>
+      {/* daylight pouring in through the glass */}
+      <rectAreaLight ref={area} args={['#fff4e2', 3.2, len, h]} position={[0, 0, 0.05]} rotation-y={Math.PI} />
       {/* frame and mullions */}
-      <B p={[0, h / 2, 0.02]} s={[len + 0.08, 0.06, 0.04]} c="#e9e6df" />
-      <B p={[0, -h / 2, 0.04]} s={[len + 0.12, 0.05, 0.1]} c="#e9e6df" />
-      <B p={[-len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" />
-      <B p={[len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" />
+      <B p={[0, h / 2, 0.02]} s={[len + 0.08, 0.06, 0.04]} c="#e9e6df" shadow={false} />
+      <B p={[0, -h / 2, 0.05]} s={[len + 0.14, 0.04, 0.12]} c="#d9d2c4" shadow={false} />
+      <B p={[-len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" shadow={false} />
+      <B p={[len / 2, 0, 0.02]} s={[0.06, h, 0.04]} c="#e9e6df" shadow={false} />
       {Array.from({ length: mullions }, (_, i) => (
-        <B key={i} p={[-len / 2 + ((i + 1) * len) / (mullions + 1), 0, 0.02]} s={[0.04, h, 0.03]} c="#e9e6df" />
+        <B key={i} p={[-len / 2 + ((i + 1) * len) / (mullions + 1), 0, 0.02]} s={[0.04, h, 0.03]} c="#e9e6df" shadow={false} />
       ))}
+      {/* curtain rail and curtains pulled to the sides */}
+      <group position={[0, topY, 0]}>
+        <mesh position={[0, 0, 0.13]} rotation-z={Math.PI / 2}>
+          <cylinderGeometry args={[0.012, 0.012, len + 0.7, 8]} />
+          <meshStandardMaterial color="#8b8f95" metalness={0.8} roughness={0.3} />
+        </mesh>
+        <Curtain x={-len / 2 - 0.2} h={topY + h / 2 + w.y0 - 0.05} />
+        <Curtain x={len / 2 + 0.2} h={topY + h / 2 + w.y0 - 0.05} />
+      </group>
     </group>
   )
+}
+
+/* ---------- lights: a ceiling light per room, day/night, shadows ---------- */
+
+function RoomLights({ layout, cur }) {
+  const { lights, toggleLight, night, pulse } = useInterior()
+  const rooms = useMemo(() => layout.rooms.filter((r) => !r.nook), [layout])
+  const refs = useRef({})
+  const fix = useRef({})
+  const shadow = useRef()
+  const hemi = useRef()
+  const amb = useRef()
+  const scene = useThree((s) => s.scene)
+  const curId = cur ? (cur.nook ? 'living' : cur.id) : 'living'
+  const power = (r) => (r.id === 'hall' ? 3 : r.id === 'living' ? 9 : 6)
+  useEffect(() => pulse(), [curId, lights, night, pulse])
+
+  useFrame((_, dt) => {
+    const k = ease(6, dt)
+    rooms.forEach((r) => {
+      const on = lights[r.id] !== false
+      const l = refs.current[r.id]
+      if (l) l.intensity = THREE.MathUtils.lerp(l.intensity, on && r.id !== curId ? power(r) : 0, k)
+      const m = fix.current[r.id]
+      if (m) m.emissiveIntensity = THREE.MathUtils.lerp(m.emissiveIntensity, on ? 2.2 : 0.02, k)
+      if (r.id === curId && shadow.current) {
+        const [x0, z0, x1, z1] = r.rect
+        shadow.current.position.set((x0 + x1) / 2, WALL_H - 0.35, (z0 + z1) / 2)
+        shadow.current.intensity = THREE.MathUtils.lerp(shadow.current.intensity, on ? power(r) : 0, k)
+        shadow.current.distance = r.id === 'living' ? 10 : 7
+      }
+    })
+    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(hemi.current.intensity, night ? 0.03 : 0.38, k)
+    if (amb.current) amb.current.intensity = THREE.MathUtils.lerp(amb.current.intensity, night ? 0.015 : 0.1, k)
+    scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity ?? 1, night ? 0.04 : 0.45, k)
+  })
+
+  return (
+    <group>
+      <hemisphereLight ref={hemi} args={['#fff7ec', '#b8a690', 0.38]} />
+      <ambientLight ref={amb} intensity={0.1} />
+      <pointLight
+        ref={shadow}
+        castShadow
+        intensity={0}
+        decay={1.6}
+        color="#fff1dc"
+        shadow-mapSize={[1024, 1024]}
+        shadow-bias={-0.002}
+        shadow-normalBias={0.03}
+        shadow-radius={6}
+        shadow-camera-near={0.05}
+        shadow-camera-far={12}
+      />
+      {rooms.map((r) => {
+        const [x0, z0, x1, z1] = r.rect
+        return (
+          <group key={r.id} position={[(x0 + x1) / 2, WALL_H, (z0 + z1) / 2]}>
+            <LampFixture room={r} on={lights[r.id] !== false} toggle={() => toggleLight(r.id)} matRef={(m) => (fix.current[r.id] = m)} />
+            <pointLight ref={(l) => (refs.current[r.id] = l)} position={[0, -0.35, 0]} intensity={0} distance={r.id === 'living' ? 10 : 7} decay={1.6} color="#fff1dc" />
+          </group>
+        )
+      })}
+    </group>
+  )
+}
+
+function LampFixture({ room, on, toggle, matRef }) {
+  const { handlers } = useClickable(`lamp-${room.id}`, (o) => `Turn the ${room.name.toLowerCase()} light ${o ? 'off' : 'on'}`, { on, toggle, key: room.id })
+  return (
+    <group>
+      <mesh position={[0, -0.025, 0]} {...handlers}>
+        <cylinderGeometry args={[0.2, 0.2, 0.05, 32]} />
+        <meshStandardMaterial color="#f4f2ee" roughness={0.6} />
+      </mesh>
+      <mesh position={[0, -0.051, 0]} rotation-x={Math.PI / 2} {...handlers}>
+        <circleGeometry args={[0.17, 32]} />
+        <meshStandardMaterial ref={matRef} color="#ffffff" emissive="#fff1d6" emissiveIntensity={2.2} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  )
+}
+
+/* shadows are only re-rendered for a moment after something moves or a light changes */
+function ShadowPump({ until }) {
+  const gl = useThree((s) => s.gl)
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = false
+    gl.shadowMap.needsUpdate = true
+  }, [gl])
+  useFrame(() => {
+    if (performance.now() < until.current) gl.shadowMap.needsUpdate = true
+  })
+  return null
 }
 
 /* ---------- the walker ---------- */
@@ -737,7 +1004,7 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
   }
 
   useFrame((_, rawDt) => {
-    const dt = Math.min(rawDt, 0.05)
+    const dt = Math.min(rawDt, 0.12)
     const k = input.current
     const fwd = (k.KeyW || k.ArrowUp || k.padF ? 1 : 0) - (k.KeyS || k.ArrowDown || k.padB ? 1 : 0)
     const side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0)
@@ -809,6 +1076,12 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   const [hover, setHover] = useState(null)
   const [room, setRoom] = useState(null)
   const [help, setHelp] = useState(true)
+  const [finish, setFinish] = useState(DEFAULT_FINISH)
+  const [lights, setLights] = useState({})
+  const [night, setNight] = useState(false)
+  const [panel, setPanel] = useState(null) // 'paint' | 'lights' | null
+  const [lowQ, setLowQ] = useState(false) // slow device: no ambient occlusion
+  const shadowUntil = useRef(0)
   const input = useRef({})
   const nav = useRef(null)
   if (!nav.current) nav.current = { x: layout.start.p[0], z: layout.start.p[1], yaw: layout.start.yaw, pitch: -0.05, path: [], finalYaw: null }
@@ -817,17 +1090,31 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   const closeBtn = useRef()
   const coarse = useCoarsePointer()
 
+  const pulse = useCallback(() => {
+    shadowUntil.current = performance.now() + 1600
+  }, [])
+  const toggleLight = useCallback((id) => setLights((l) => ({ ...l, [id]: l[id] === false })), [])
   const ctx = useMemo(
     () => ({
       open,
       setHover,
+      finish,
+      lights,
+      night,
+      pulse,
+      toggleLight,
       toggle: (id) => {
         setOpen((o) => ({ ...o, [id]: !o[id] }))
         setHelp(false)
+        pulse()
       },
     }),
-    [open]
+    [open, finish, lights, night, pulse, toggleLight]
   )
+  const items = useMemo(() => layout.items.map((it) => (it.k === 'bed' ? { ...it, room: paintRoomAt(layout, it.at[0], it.at[1]) } : it)), [layout])
+  useEffect(() => {
+    RectAreaLightUniformsLib.init()
+  }, [])
 
   const walkTo = (target, toRoom, finalYaw) => {
     const P = nav.current
@@ -836,6 +1123,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
     // open any doors on the way
     const doors = [from.door, to.door].filter(Boolean)
     if (doors.length) setOpen((o) => doors.reduce((m, d) => ({ ...m, [d]: true }), { ...o }))
+    pulse()
     P.path = from.id === to.id ? [target] : route(from, to, target)
     P.finalYaw = finalYaw ?? null
     P.lookLock = false
@@ -913,7 +1201,8 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   })
 
   const cur = layout.rooms.find((r) => r.id === room)
-  const hoverText = hover ? hover.label(!!open[hover.id]) : null
+  const hoverText = hover ? hover.label(hover.state ? lights[hover.state] !== false : !!open[hover.id]) : null
+  const paintRoom = cur ? (cur.nook ? layout.rooms.find((r) => r.id === 'living') : cur) : layout.rooms.find((r) => r.id === 'living')
   const places = [...layout.rooms.filter((r) => r.id === 'living'), ...layout.rooms.filter((r) => r.id !== 'hall' && r.id !== 'living')]
 
   return (
@@ -939,20 +1228,40 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        <Canvas className="viz__canvas" dpr={[1, 1.5]} camera={{ fov: 70, near: 0.05, far: 60 }} gl={{ antialias: true }} onPointerMissed={() => setHover(null)}>
-          <color attach="background" args={['#cfe2ee']} />
-          <hemisphereLight args={['#ffffff', '#b8a690', 0.85]} />
-          <ambientLight intensity={0.25} />
-          <directionalLight position={[3, 6, -4]} intensity={0.6} />
+        <Canvas
+          className="viz__canvas"
+          dpr={[1, 1.5]}
+          shadows="percentage"
+          camera={{ fov: 70, near: 0.05, far: 60 }}
+          gl={{ antialias: true, powerPreference: 'high-performance' }}
+          onPointerMissed={() => setHover(null)}
+        >
+          <color attach="background" args={[night ? '#0b1224' : '#cfe2ee']} />
+          {/* soft studio reflections for marble, steel and glossy cabinets */}
+          <Environment resolution={128} frames={1}>
+            <Lightformer form="rect" intensity={2} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[8, 8, 1]} />
+            <Lightformer form="rect" intensity={1.2} position={[0, 1.5, -6]} scale={[10, 2, 1]} />
+            <Lightformer form="rect" intensity={0.8} position={[6, 1.5, 0]} rotation-y={-Math.PI / 2} scale={[10, 2, 1]} />
+          </Environment>
           <Ctx.Provider value={ctx}>
+            <RoomLights layout={layout} cur={cur} />
+            <ShadowPump until={shadowUntil} />
             <Shell layout={layout} onFloor={onFloor} />
-            {layout.items.map((it, i) => (
+            {items.map((it, i) => (
               <Place key={i} at={it.at} rot={it.rot}>
                 {KINDS[it.k](it)}
               </Place>
             ))}
             <Walker layout={layout} input={input} nav={nav} onRoom={setRoom} mapDot={mapDot} />
           </Ctx.Provider>
+          {/* ambient occlusion: soft contact shadows where furniture meets walls and floor */}
+          <PerformanceMonitor bounds={() => [24, 50]} flipflops={2} onDecline={() => setLowQ(true)} />
+          {!lowQ && (
+            <EffectComposer multisampling={coarse ? 0 : 4} enableNormalPass={false}>
+              <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={coarse ? 2.2 : 2.8} quality={coarse ? 'performance' : 'medium'} />
+              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+            </EffectComposer>
+          )}
         </Canvas>
 
         <p className={`viz__hover ${hover ? 'is-on' : ''}`} aria-live="polite">
@@ -994,7 +1303,21 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
           </g>
         </svg>
 
-        {coarse && !help && (
+        {/* colours and lights */}
+        <div className="viz__tools" onPointerDown={(e) => e.stopPropagation()}>
+          <button className="viz__tool" aria-pressed={panel === 'paint'} onClick={() => setPanel((p) => (p === 'paint' ? null : 'paint'))}>
+            <span aria-hidden="true">🎨</span> Colours
+          </button>
+          <button className="viz__tool" aria-pressed={panel === 'lights'} onClick={() => setPanel((p) => (p === 'lights' ? null : 'lights'))}>
+            <span aria-hidden="true">💡</span> Lights
+          </button>
+        </div>
+        {panel === 'paint' && <PaintPanel finish={finish} setFinish={setFinish} room={paintRoom} hasBed={items.some((it) => it.k === 'bed' && it.room === paintRoom.id)} onClose={() => setPanel(null)} />}
+        {panel === 'lights' && (
+          <LightsPanel rooms={places.map((r) => (r.nook ? null : r)).filter(Boolean).concat(layout.rooms.filter((r) => r.id === 'hall'))} lights={lights} setLights={setLights} toggleLight={toggleLight} night={night} setNight={setNight} current={paintRoom.id} onClose={() => setPanel(null)} />
+        )}
+
+        {coarse && !help && !panel && (
           <div className="viz__pad" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()}>
             <button {...pad('padF')}>▲</button>
             <button {...pad('padL')}>◀</button>
@@ -1012,6 +1335,132 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
         ))}
       </nav>
     </div>
+  )
+}
+
+/* ---------- panels ---------- */
+
+function Swatches({ label, list, value, onPick }) {
+  return (
+    <div className="swatches" role="radiogroup" aria-label={label}>
+      {list.map(([c, name, wood]) => (
+        <button
+          key={c}
+          role="radio"
+          aria-checked={value?.toLowerCase() === c.toLowerCase()}
+          aria-label={name}
+          title={name}
+          className={`swatch ${wood ? 'is-wood' : ''}`}
+          style={{ '--c': c }}
+          onClick={() => onPick(c, wood)}
+        />
+      ))}
+      <label className="swatch swatch--custom" title="Pick any colour">
+        <input type="color" aria-label={`${label}: pick any colour`} value={value || '#ffffff'} onChange={(e) => onPick(e.target.value, false)} />
+        <span aria-hidden="true">+</span>
+      </label>
+    </div>
+  )
+}
+
+function PaintPanel({ finish, setFinish, room, hasBed, onClose }) {
+  const [scope, setScope] = useState('room')
+  const wall = finish.walls[room.id] || finish.wallAll
+  const setWall = (c) =>
+    setFinish((f) => (scope === 'room' ? { ...f, walls: { ...f.walls, [room.id]: c } } : { ...f, wallAll: c, walls: {} }))
+  return (
+    <section className="viz__panel" aria-label="Colours" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="viz__panelhead">
+        <h3>Choose your colours</h3>
+        <button className="icon-btn" aria-label="Close colours" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <div className="viz__group">
+        <p className="viz__label">Wall paint</p>
+        <div className="seg seg--sm" role="radiogroup" aria-label="Paint which walls">
+          <label className="seg__opt">
+            <input type="radio" name="scope" checked={scope === 'room'} onChange={() => setScope('room')} />
+            <span>{room.name}</span>
+          </label>
+          <label className="seg__opt">
+            <input type="radio" name="scope" checked={scope === 'all'} onChange={() => setScope('all')} />
+            <span>Whole home</span>
+          </label>
+        </div>
+        <Swatches label="Wall paint" list={WALL_SWATCHES} value={scope === 'room' ? wall : finish.wallAll} onPick={setWall} />
+      </div>
+      <div className="viz__group">
+        <p className="viz__label">Sofa</p>
+        <Swatches label="Sofa fabric" list={SOFA_SWATCHES} value={finish.sofa} onPick={(c) => setFinish((f) => ({ ...f, sofa: c }))} />
+      </div>
+      <div className="viz__group">
+        <p className="viz__label">Bed cover{hasBed ? `, ${room.name.toLowerCase()}` : ''}</p>
+        {hasBed ? (
+          <Swatches label="Bed cover" list={BED_SWATCHES} value={finish.bed[room.id]} onPick={(c) => setFinish((f) => ({ ...f, bed: { ...f.bed, [room.id]: c } }))} />
+        ) : (
+          <p className="viz__note">Walk into a bedroom to change its bed cover.</p>
+        )}
+      </div>
+      <div className="viz__group">
+        <p className="viz__label">Wardrobes and kitchen cabinets</p>
+        <Swatches label="Cabinet finish" list={CABINET_SWATCHES} value={finish.cabinet.c} onPick={(c, wood) => setFinish((f) => ({ ...f, cabinet: { c, grain: !!wood } }))} />
+      </div>
+      <div className="viz__group">
+        <p className="viz__label">Floor</p>
+        <div className="viz__floors" role="radiogroup" aria-label="Floor">
+          {FLOOR_OPTIONS.map(([id, name]) => (
+            <button key={id} role="radio" aria-checked={finish.floor === id} className="viz__chip viz__chip--sm" onClick={() => setFinish((f) => ({ ...f, floor: id }))}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <button className="link" onClick={() => setFinish(DEFAULT_FINISH)}>
+        Reset to the original colours
+      </button>
+    </section>
+  )
+}
+
+function LightsPanel({ rooms, lights, setLights, toggleLight, night, setNight, current, onClose }) {
+  const allOn = rooms.every((r) => lights[r.id] !== false)
+  return (
+    <section className="viz__panel viz__panel--lights" aria-label="Lights" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="viz__panelhead">
+        <h3>Lights</h3>
+        <button className="icon-btn" aria-label="Close lights" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <div className="seg seg--sm" role="radiogroup" aria-label="Time of day">
+        <label className="seg__opt">
+          <input type="radio" name="tod" checked={!night} onChange={() => setNight(false)} />
+          <span>☀ Day</span>
+        </label>
+        <label className="seg__opt">
+          <input type="radio" name="tod" checked={night} onChange={() => setNight(true)} />
+          <span>☾ Night</span>
+        </label>
+      </div>
+      <ul className="switches">
+        {rooms.map((r) => {
+          const on = lights[r.id] !== false
+          return (
+            <li key={r.id} className={r.id === current ? 'is-here' : ''}>
+              <span>{r.name}</span>
+              <button className="switch" role="switch" aria-checked={on} aria-label={`${r.name} light`} onClick={() => toggleLight(r.id)}>
+                <span className="switch__knob" />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <button className="btn btn--sm btn--line" onClick={() => setLights(Object.fromEntries(rooms.map((r) => [r.id, !allOn])))}>
+        {allOn ? 'Turn all lights off' : 'Turn all lights on'}
+      </button>
+      <p className="viz__note">You can also click a ceiling light to switch it.</p>
+    </section>
   )
 }
 

@@ -26,6 +26,9 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
   - Drag to look around; walk with W A S D / arrow keys, by clicking the floor, or with the on-screen pad on phones.
   - Jump to any room from the room buttons or the mini plan; doors on the way open by themselves.
   - Click doors, wardrobes, kitchen cabinets, the TV cabinet and the shoe cupboard to open them, open the fridge (its light comes on) and switch the TV on.
+  - **Colours**: paint the walls of the room you're in or the whole home (12 shades or any colour), and pick the sofa fabric, each bed cover, the wardrobe and kitchen cabinet finish (including oak and walnut) and the floor (tiles + wood, oak, walnut, marble, grey tiles).
+  - **Lights**: day or night, a switch for every room's ceiling light (or click the light itself), all on / all off.
+  - Real shadows from the light in the room you're in, soft contact shadows (ambient occlusion), daylight through the windows, textured floors, fabrics and wood, curtains, skirting and wall art. Slower devices automatically drop the ambient occlusion.
   - Esc or Close returns to the floor plan.
   - Use the arrows to move a floor up or down, or **Back to the tower** to return.
 - **Filters**: 2 BHK / 3 BHK, a budget slider and "only available". Flats that don't match fade out on the tower and on the plans, and the count updates.
@@ -42,6 +45,7 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
 | Drawer floors on hover; floors above the chosen one (and the roof) lift and hide | `Floor`, `Podium` |
 | Data-driven colouring from one availability table, shared by the 3D model, the lists and the JSON-LD | `lib/content.js` |
 | HTML flat labels projected onto the plan every frame | `Rig`, `components/sections/Explorer.jsx` |
+| Procedural canvas textures (wood, marble, tiles, fabric, window views, paintings), per-room wall materials, a single moving shadow-casting light with on-demand shadow updates, N8AO | `components/three/textures.js`, `components/three/Interior.jsx` |
 | First-person walk-through: data-driven layouts, wall/furniture colliders, room-to-room routing through doorways, hinged doors and a canvas-texture TV | `lib/interiors.js`, `components/three/Interior.jsx` |
 
 ## SEO / AEO / GEO
