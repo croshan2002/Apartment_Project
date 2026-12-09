@@ -310,6 +310,25 @@ function Dining({ w = 1.4, chairs = 4 }) {
   )
 }
 
+/* leaves move: indoors a faint drift in the air, outside a breeze that now and then gusts.
+   The pivot is the top of the pot, so the foliage bends rather than slides. */
+function Sway({ y, amp = 0.03, children }) {
+  const g = useRef()
+  const seed = useMemo(() => Math.random() * 100, [])
+  useFrame(({ clock }) => {
+    if (!g.current || prefersReducedMotion) return
+    const t = clock.elapsedTime + seed
+    const gust = Math.pow(Math.max(0, Math.sin(t * 0.31)), 8)
+    g.current.rotation.z = amp * (Math.sin(t * 1.3) * 0.6 + Math.sin(t * 2.9) * 0.25 + gust * 1.6)
+    g.current.rotation.x = amp * (Math.sin(t * 1.07 + 2) * 0.5 + gust * 0.6)
+  })
+  return (
+    <group ref={g} position-y={y}>
+      <group position-y={-y}>{children}</group>
+    </group>
+  )
+}
+
 function Plant() {
   return (
     <group>
@@ -317,6 +336,7 @@ function Plant() {
         <cylinderGeometry args={[0.16, 0.12, 0.4, 16]} />
         <meshStandardMaterial color="#d8cfc2" />
       </mesh>
+      <Sway y={0.4} amp={0.012}>
       <mesh position={[0, 0.75, 0]}>
         <sphereGeometry args={[0.32, 14, 10]} />
         <meshStandardMaterial color="#4f7a4a" roughness={0.9} />
@@ -325,6 +345,7 @@ function Plant() {
         <sphereGeometry args={[0.2, 12, 8]} />
         <meshStandardMaterial color="#5f8f58" roughness={0.9} />
       </mesh>
+      </Sway>
     </group>
   )
 }
@@ -415,6 +436,7 @@ function Planter({ small }) {
         <cylinderGeometry args={[0.2, 0.17, 0.6, 20]} />
         <meshStandardMaterial color="#2f2d2b" roughness={0.5} />
       </mesh>
+      <Sway y={0.6} amp={0.05}>
       {Array.from({ length: 9 }, (_, i) => {
         const a = (i / 9) * Math.PI * 2 + 0.3
         return (
@@ -424,6 +446,7 @@ function Planter({ small }) {
           </mesh>
         )
       })}
+      </Sway>
     </group>
   )
 }
@@ -1082,7 +1105,7 @@ function Backdrop({ layout, night, floor }) {
   const map = panorama(night)
   return (
     <group position={[layout.W / 2, 0, layout.D / 2]}>
-      <mesh position={[0, 1.6, 0]}>
+      <mesh position={[0, 1.6, 0]} raycast={() => {}}>
         <cylinderGeometry args={[400, 400, 600, 64, 1, true]} />
         <meshBasicMaterial map={map} side={THREE.BackSide} toneMapped={false} fog={false} />
       </mesh>
@@ -1372,6 +1395,7 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
   const minZ = useMemo(() => Math.min(0, ...layout.rooms.map((r) => r.rect[1])), [layout])
   const lastRoom = useRef(null)
   const bob = useRef(0)
+  const gait = useRef({ speed: 0, vx: 0, vz: 0, amp: 0, t: 0 })
 
   const solve = (all) => {
     const list = all ? [...boxes, ...doorBoxes.filter((d) => !open[d.id]).map((d) => d.box)] : boxes
@@ -1415,12 +1439,19 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
     P.yaw += turn * 1.9 * dt
 
     let moving = false
+    const G = gait.current
     if (P.path.length) {
       const [tx, tz] = P.path[0]
       const dx = tx - P.x
       const dz = tz - P.z
       const dist = Math.hypot(dx, dz)
-      const step = (prefersReducedMotion ? 6 : 2.6) * dt
+      // a person walking: picks up pace over a step or two, and slows before stopping
+      let left = dist
+      for (let i = 1; i < P.path.length; i++) left += Math.hypot(P.path[i][0] - P.path[i - 1][0], P.path[i][1] - P.path[i - 1][1])
+      const top = prefersReducedMotion ? 6 : 1.6
+      const want = Math.min(top, Math.sqrt(2 * 1.6 * left) + 0.15)
+      G.speed += THREE.MathUtils.clamp(want - G.speed, -3.5 * dt, 2.2 * dt)
+      const step = (prefersReducedMotion ? 6 : G.speed) * dt
       if (dist <= step) {
         P.x = tx
         P.z = tz
@@ -1432,15 +1463,24 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
         if (!P.lookLock) P.yaw += angDiff(P.yaw, Math.atan2(-dx, -dz)) * ease(5, dt)
       }
       moving = true
-    } else if (fwd || side) {
-      const sp = 2.1 * dt
+    } else {
+      // keys and the arrow pad: velocity eases towards what's held, so starts and stops are soft
       const sin = Math.sin(P.yaw)
       const cos = Math.cos(P.yaw)
       // forward is (-sin, -cos), right is (cos, -sin)
-      P.x += (-sin * fwd + cos * side) * sp
-      P.z += (-cos * fwd - sin * side) * sp
-      solve(true)
-      moving = true
+      const n = Math.hypot(fwd, side) || 1
+      const wx = ((-sin * fwd + cos * side) / n) * 1.7
+      const wz = ((-cos * fwd - sin * side) / n) * 1.7
+      const e = prefersReducedMotion ? 1 : 1 - Math.exp(-dt * (fwd || side ? 5 : 7))
+      G.vx += (wx - G.vx) * e
+      G.vz += (wz - G.vz) * e
+      G.speed = Math.hypot(G.vx, G.vz)
+      if (G.speed > 0.02) {
+        P.x += G.vx * dt
+        P.z += G.vz * dt
+        solve(true)
+        moving = true
+      } else G.vx = G.vz = G.speed = 0
     }
     if (!P.path.length && P.finalYaw != null) {
       const d = angDiff(P.yaw, P.finalYaw)
@@ -1449,15 +1489,22 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
     }
     if (P.lookLock && !P.path.length) P.lookLock = false
 
-    bob.current += moving && !prefersReducedMotion ? dt * 9 : 0
+    // steps: one stride every ~0.7 m; the head rises and falls twice a stride and sways once
+    if (!prefersReducedMotion) bob.current += (G.speed * dt * Math.PI) / 0.7
+    G.amp += ((moving ? Math.min(1, G.speed / 1.4) : 0) - G.amp) * (1 - Math.exp(-dt * 6))
+    G.t += dt
     // keep a wide enough sideways view on tall phone screens
     const fov = THREE.MathUtils.clamp((2 * Math.atan(Math.tan((80 * Math.PI) / 360) / camera.aspect) * 180) / Math.PI, 62, 100)
     if (Math.abs(camera.fov - fov) > 0.1) {
       camera.fov = fov
       camera.updateProjectionMatrix()
     }
-    camera.position.set(P.x, EYE + Math.sin(bob.current) * 0.018, P.z)
-    camera.rotation.set(P.pitch, P.yaw, 0, 'YXZ')
+    const ph = bob.current
+    const a = prefersReducedMotion ? 0 : G.amp
+    const breathe = prefersReducedMotion ? 0 : Math.sin(G.t * 1.6) * 0.004 * (1 - a)
+    const sway = Math.sin(ph) * 0.014 * a
+    camera.position.set(P.x + Math.cos(P.yaw) * sway, EYE - Math.abs(Math.cos(ph)) * 0.03 * a + 0.015 * a + breathe, P.z - Math.sin(P.yaw) * sway)
+    camera.rotation.set(P.pitch + breathe * 0.3 + Math.sin(ph * 2) * 0.004 * a, P.yaw, Math.sin(ph) * 0.006 * a, 'YXZ')
 
     const r = roomAt(layout, P.x, P.z)
     if (r.id !== lastRoom.current) {
@@ -1484,6 +1531,7 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
   const [panel, setPanel] = useState(null) // 'paint' | 'lights' | null
   const [hd, setHd] = useState(false) // soft contact shadows (ambient occlusion); off by default for speed
   const [dpr, setDpr] = useState(1)
+  const declined = useRef(false)
   const shadowUntil = useRef(0)
   const input = useRef({})
   const nav = useRef(null)
@@ -1660,6 +1708,7 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
 
       <div
         className="viz__stage"
+        data-night={night ? '' : undefined}
         style={{ cursor: hover ? 'pointer' : drag.current ? 'grabbing' : 'grab' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -1699,8 +1748,9 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
           <PerformanceMonitor
             bounds={() => [30, 55]}
             flipflops={3}
-            onIncline={() => setDpr(Math.min(1.5, window.devicePixelRatio || 1))}
+            onIncline={() => !declined.current && setDpr(Math.min(1.5, window.devicePixelRatio || 1))}
             onDecline={() => {
+              declined.current = true
               setDpr(1)
               setHd(false)
             }}

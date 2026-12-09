@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { cityGlow, cityWindows, glow, groundFade } from './textures'
@@ -14,6 +14,7 @@ import { cityGlow, cityWindows, glow, groundFade } from './textures'
 */
 
 const FLOOR_H = 3.2
+const noHit = () => {}
 const R = 240 // radius of the modelled ground; beyond it the painted panorama takes over
 
 function rng(seed) {
@@ -632,6 +633,64 @@ function Plane({ night, eye }) {
   )
 }
 
+/* a flock of birds crossing the sky every so often: each flaps at its own pace, glides now
+   and then, and keeps loosely to its place in the flock */
+const wingGeo = (() => {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.18, 0, 0, 0.16, 0.55, 0, 0.02], 3))
+  g.computeVertexNormals()
+  return g
+})()
+function Birds({ eye, night }) {
+  const flock = useRef()
+  const birds = useMemo(() => {
+    const r = rng(31)
+    return Array.from({ length: 11 }, (_, i) => ({
+      o: [(r() - 0.5) * 14, (r() - 0.5) * 4, -Math.abs(i - 5) * 2.2 + (r() - 0.5) * 2],
+      rate: 7 + r() * 3,
+      ph: r() * 6.28,
+      glide: r() * 6.28,
+    }))
+  }, [])
+  const refs = useRef([])
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime
+    const cyc = 48
+    const k = ((t + 8) % cyc) / 26 // crossing takes 26 s, then the sky is empty for a while
+    const g = flock.current
+    if (!g) return
+    g.visible = k < 1
+    if (!g.visible) return
+    const a = THREE.MathUtils.lerp(-0.25, -2.9, k) // sweeps across the view from the balcony
+    const r = 95
+    g.position.set(Math.cos(a) * r, eye + 16 + Math.sin(k * 5) * 2, Math.sin(a) * r)
+    g.rotation.y = -a + Math.PI
+    birds.forEach((b, i) => {
+      const m = refs.current[i]
+      if (!m) return
+      const gl = Math.sin(t * 0.7 + b.glide) > 0.55 // gliding: wings held still, slightly up
+      const flap = gl ? 0.15 : Math.sin(t * b.rate + b.ph) * 0.75
+      m.children[0].rotation.z = flap
+      m.children[1].rotation.z = -flap
+      m.position.set(b.o[0] + Math.sin(t * 0.6 + b.ph) * 0.8, b.o[1] + Math.sin(t * 0.9 + b.ph) * 0.5 - (gl ? 0 : Math.sin(t * b.rate + b.ph) * 0.05), b.o[2])
+    })
+  })
+  return (
+    <group ref={flock} visible={false} scale={1.6}>
+      {birds.map((b, i) => (
+        <group key={i} ref={(m) => (refs.current[i] = m)}>
+          <mesh geometry={wingGeo}>
+            <meshBasicMaterial color={night ? '#151a33' : '#2b2b30'} side={THREE.DoubleSide} />
+          </mesh>
+          <mesh geometry={wingGeo} scale={[-1, 1, 1]}>
+            <meshBasicMaterial color={night ? '#151a33' : '#2b2b30'} side={THREE.DoubleSide} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  )
+}
+
 export default function LiveCity({ night, floor = 8 }) {
   // the ground lies this far below the flat's floor (each storey ~3.2 m, plus the podium)
   const eye = floor * FLOOR_H + 2
@@ -677,8 +736,13 @@ export default function LiveCity({ night, floor = 8 }) {
     return c
   }, [clouds])
 
+  // nothing out here is clickable, so keep it out of the mouse's hit tests (they run on every move)
+  const root = useRef()
+  useLayoutEffect(() => {
+    root.current?.traverse((o) => (o.raycast = noHit))
+  })
   return (
-    <group position={[0, -eye, 0]}>
+    <group ref={root} position={[0, -eye, 0]}>
       <mesh rotation-x={-Math.PI / 2}>
         <circleGeometry args={[R + 20, 64]} />
         <meshStandardMaterial color={night ? '#1b2036' : '#7c8c73'} roughness={1} alphaMap={groundFade()} transparent depthWrite={false} />
@@ -703,6 +767,7 @@ export default function LiveCity({ night, floor = 8 }) {
       {night && <Beacons blocks={blocks} />}
       <Neighbour eye={eye} night={night} mats={mats} />
       <Plane night={night} eye={eye} />
+      <Birds night={night} eye={eye} />
       {/* drifting clouds, just inside the painted sky */}
       <mesh position={[0, eye + 1.6, 0]}>
         <cylinderGeometry args={[380, 380, 570, 48, 1, true]} />

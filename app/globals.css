@@ -888,10 +888,14 @@ html[data-theme='dark'] .theme-toggle .moon {
 }
 .viz__stage {
   position: relative;
+  background: #5d9fdc;
   overflow: hidden;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+.viz__stage[data-night] {
+  background: #1b2f7a;
 }
 .viz__canvas {
   position: absolute !important;
