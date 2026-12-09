@@ -6,6 +6,7 @@ import { Environment, Lightformer } from '@react-three/drei'
 import * as THREE from 'three'
 import { PROJECT, UNITS, TYPES } from '@/lib/content'
 import { prefersReducedMotion } from '@/lib/store'
+import Helicopter from './Helicopter'
 import { boxGeo, crownGeometry, facadeGeometry, groundFloorGeometry, merge, useFacadeMaterials } from './Facade'
 import { cityGlow, cityWindows, glow, groundFade, helipad, nameBoard, poolWater } from './textures'
 
@@ -562,28 +563,30 @@ function PoolDeck({ night }) {
 /* the helipad: a marked pad with edge lights, and a helicopter that takes off, circles the tower
    and lands again. It flies on its own every so often, and whenever someone presses the button. */
 const PAD = [1.55, 0]
-const T = { spin: 2, up: 2.6, fly: 11, down: 2.8, stop: 2.5, rest: 12 }
+const T = { spin: 2.5, up: 3.2, fly: 12, down: 3.6, stop: 3, rest: 12 }
+const CRUISE = 1.5
 function flightPos(s, out) {
   // out and round the tower, back to the pad: radius and height rise and fall with sin(πs)
   const a = Math.atan2(PAD[1], PAD[0]) + s * Math.PI * 2
   const r = Math.hypot(PAD[0], PAD[1]) + 3.4 * Math.sin(Math.PI * s)
-  out.set(Math.cos(a) * r, 1.4 + 0.9 * Math.sin(Math.PI * s), Math.sin(a) * r)
+  out.set(Math.cos(a) * r, CRUISE + 0.9 * Math.sin(Math.PI * s), Math.sin(a) * r)
   return out
 }
+const smooth = (x) => x * x * (3 - 2 * x)
 
 function Helipad({ night, heliGo }) {
   const map = helipad()
   const heli = useRef()
-  const rotor = useRef()
-  const tail = useRef()
+  const wash = useRef()
   const lights = useRef([])
-  const strobe = useRef()
-  const st = useRef({ phase: 'rest', t: 8, rpm: 0, go: heliGo })
+  const st = useRef({ phase: 'rest', t: 8, rpm: 0, go: heliGo, yaw: Math.PI / 2, pitch: 0, roll: 0 })
   const p = useMemo(() => new THREE.Vector3(), [])
   const q = useMemo(() => new THREE.Vector3(), [])
+  const q2 = useMemo(() => new THREE.Vector3(), [])
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.1)
     const s = st.current
+    const t = clock.elapsedTime
     // a press of the button starts a flight straight away if it's parked
     if (s.go !== heliGo) {
       s.go = heliGo
@@ -596,7 +599,10 @@ function Helipad({ night, heliGo }) {
     const next = (ph) => {
       s.phase = ph
       s.t = 0
+      s.fromYaw = s.yaw
     }
+    // turn the short way round from one heading to another
+    const turnTo = (a, b, k) => a + (THREE.MathUtils.euclideanModulo(b - a + Math.PI, Math.PI * 2) - Math.PI) * k
     if (s.phase === 'rest' && s.t > T.rest) next('spin')
     else if (s.phase === 'spin' && s.t > T.spin) next('up')
     else if (s.phase === 'up' && s.t > T.up) next('fly')
@@ -604,50 +610,78 @@ function Helipad({ night, heliGo }) {
     else if (s.phase === 'down' && s.t > T.down) next('stop')
     else if (s.phase === 'stop' && s.t > T.stop) next('rest')
     const wantRpm = s.phase === 'rest' || s.phase === 'stop' ? 0 : 32
-    s.rpm = THREE.MathUtils.lerp(s.rpm, wantRpm, 1 - Math.exp(-dt * (s.phase === 'stop' ? 1.2 : 1.6)))
-    if (rotor.current) rotor.current.rotation.y += s.rpm * dt
-    if (tail.current) tail.current.rotation.z += s.rpm * 1.6 * dt
+    s.rpm = THREE.MathUtils.lerp(s.rpm, wantRpm, 1 - Math.exp(-dt * (s.phase === 'stop' ? 0.9 : 1.4)))
     const h = heli.current
     if (!h) return
-    const smooth = (x) => x * x * (3 - 2 * x)
-    let heading = Math.PI / 2
+    // where it is, which way it points, and how it tilts: nose down to go forward, banked into
+    // the turn, nose up to flare before touching down, a gentle bob while hovering
+    let yaw = Math.PI / 2
     let pitch = 0
     let roll = 0
-    if (s.phase === 'up' || s.phase === 'down') {
-      const k = smooth(Math.min(1, s.t / (s.phase === 'up' ? T.up : T.down)))
-      const y = s.phase === 'up' ? k * 1.4 : (1 - k) * 1.4
-      h.position.set(PAD[0], y, PAD[1])
-      flightPos(0.001, q)
-      heading = Math.atan2(-(q.z - PAD[1]), q.x - PAD[0])
-      pitch = s.phase === 'up' ? -0.08 * k : -0.08 * (1 - k)
+    flightPos(0, q2)
+    flightPos(0.02, q)
+    const outYaw = Math.atan2(-(q.z - q2.z), q.x - q2.x)
+    if (s.phase === 'up') {
+      // lift to a low hover, turn to face the way out, then climb away
+      const lift = smooth(Math.min(1, s.t / (T.up * 0.45)))
+      const climb = smooth(Math.max(0, (s.t - T.up * 0.55) / (T.up * 0.45)))
+      p.set(PAD[0], lift * 0.45 + climb * (CRUISE - 0.45), PAD[1])
+      yaw = turnTo(Math.PI / 2, outYaw, smooth(Math.min(1, s.t / T.up)))
+      pitch = -0.12 * climb
+      p.y += Math.sin(t * 2.3) * 0.012 * lift
     } else if (s.phase === 'fly') {
       const k = smooth(Math.min(1, s.t / T.fly))
       flightPos(k, p)
-      flightPos(Math.min(1, k + 0.01), q)
-      h.position.copy(p)
-      heading = Math.atan2(-(q.z - p.z), q.x - p.x)
-      pitch = -0.18 * Math.sin(Math.PI * k)
-      roll = 0.3 * Math.sin(Math.PI * k)
+      flightPos(Math.min(1, k + 0.012), q)
+      flightPos(Math.min(1, k + 0.024), q2)
+      yaw = Math.atan2(-(q.z - p.z), q.x - p.x)
+      const yaw2 = Math.atan2(-(q2.z - q.z), q2.x - q.x)
+      const turn = THREE.MathUtils.euclideanModulo(yaw2 - yaw + Math.PI, Math.PI * 2) - Math.PI
+      const speed = Math.sin(Math.PI * k)
+      pitch = -0.22 * speed
+      roll = THREE.MathUtils.clamp(-turn * 9, -0.4, 0.4) * speed
+    } else if (s.phase === 'down') {
+      // come back over the pad, flare (nose up) to stop, hover, then settle on the skids
+      const k = Math.min(1, s.t / T.down)
+      const y = k < 0.6 ? THREE.MathUtils.lerp(CRUISE, 0.35, smooth(k / 0.6)) : THREE.MathUtils.lerp(0.35, 0, smooth((k - 0.6) / 0.4))
+      p.set(PAD[0], y, PAD[1])
+      yaw = turnTo(s.fromYaw ?? Math.PI / 2, Math.PI / 2, smooth(k))
+      pitch = k < 0.5 ? 0.14 * Math.sin((k / 0.5) * Math.PI) : 0
+      if (k < 0.9) p.y += Math.sin(t * 2.3) * 0.012
     } else {
-      h.position.set(PAD[0], 0, PAD[1])
+      p.set(PAD[0], 0, PAD[1])
     }
-    h.rotation.set(0, heading, 0)
-    h.rotateZ(pitch)
-    h.rotateX(roll)
-    // the pad's edge lights blink in turn; the helicopter's strobe flashes
-    const t = clock.elapsedTime
+    // ease the attitude so nothing snaps
+    const e = 1 - Math.exp(-dt * 4)
+    s.pitch = THREE.MathUtils.lerp(s.pitch, pitch, e)
+    s.roll = THREE.MathUtils.lerp(s.roll, roll, e)
+    h.position.copy(p)
+    s.yaw = yaw
+    h.rotation.set(0, yaw, 0)
+    h.rotateZ(s.pitch)
+    h.rotateX(s.roll)
+    // rotor downwash: a ripple spreading over the pad while the rotor is fast and close
+    if (wash.current) {
+      const strength = Math.min(1, s.rpm / 32) * Math.max(0, 1 - p.y / 0.9)
+      const ph = (t * 1.6) % 1
+      wash.current.scale.setScalar(0.5 + ph * 0.9)
+      wash.current.material.opacity = strength * 0.35 * (1 - ph)
+      wash.current.visible = strength > 0.02
+    }
+    // the pad's edge lights chase round
     lights.current.forEach((m, i) => {
-      if (m) m.color.set((Math.floor(t * 3) + i) % 6 === 0 ? '#ffffff' : '#46e07a')
+      if (m) m.color.set((Math.floor(t * 4) + i) % 6 === 0 ? '#ffffff' : '#46e07a')
     })
-    if (strobe.current) strobe.current.visible = Math.floor(t * 2.5) % 3 === 0
   })
-  const white = '#f3f2ee'
-  const accent = '#b8322f'
   return (
     <group position={[0, 0.03, 0]}>
       <mesh position={[PAD[0], 0.02, PAD[1]]} rotation-x={-Math.PI / 2} receiveShadow>
         <circleGeometry args={[1.05, 48]} />
         <meshStandardMaterial map={map} roughness={0.8} />
+      </mesh>
+      <mesh ref={wash} position={[PAD[0], 0.025, PAD[1]]} rotation-x={-Math.PI / 2} visible={false}>
+        <ringGeometry args={[0.55, 0.7, 48]} />
+        <meshBasicMaterial color="#dfe8ee" transparent opacity={0} depthWrite={false} />
       </mesh>
       {Array.from({ length: 12 }, (_, i) => {
         const a = (i / 12) * Math.PI * 2
@@ -659,79 +693,9 @@ function Helipad({ night, heliGo }) {
         )
       })}
       {night && <pointLight position={[PAD[0], 0.4, PAD[1]]} color="#a8ffc8" intensity={1.2} distance={2.5} />}
-      {/* the helicopter: nose along local +x */}
       <group ref={heli} position={[PAD[0], 0, PAD[1]]}>
-        <group position={[0, 0.03, 0]}>
-          {/* skids */}
-          {[-0.14, 0.14].map((z) => (
-            <group key={z}>
-              <mesh position={[0, 0.02, z]} rotation-z={Math.PI / 2}>
-                <cylinderGeometry args={[0.012, 0.012, 0.62, 6]} />
-                <meshStandardMaterial color="#2b2d31" metalness={0.6} roughness={0.4} />
-              </mesh>
-              {[-0.13, 0.13].map((x) => (
-                <mesh key={x} position={[x, 0.07, z * 0.8]} rotation-x={z > 0 ? 0.35 : -0.35}>
-                  <cylinderGeometry args={[0.008, 0.008, 0.11, 5]} />
-                  <meshStandardMaterial color="#2b2d31" />
-                </mesh>
-              ))}
-            </group>
-          ))}
-          {/* body, cabin glass, tail */}
-          <mesh position={[0, 0.2, 0]} scale={[0.36, 0.17, 0.17]} castShadow>
-            <sphereGeometry args={[1, 20, 14]} />
-            <meshStandardMaterial color={white} roughness={0.35} metalness={0.2} />
-          </mesh>
-          <mesh position={[0.17, 0.24, 0]} scale={[0.2, 0.12, 0.15]}>
-            <sphereGeometry args={[1, 16, 12]} />
-            <meshStandardMaterial color="#1d2a38" roughness={0.05} metalness={0.6} emissive={night ? '#203040' : '#000'} />
-          </mesh>
-          <mesh position={[0, 0.16, 0]} scale={[0.365, 0.03, 0.172]}>
-            <sphereGeometry args={[1, 20, 8]} />
-            <meshStandardMaterial color={accent} roughness={0.4} />
-          </mesh>
-          <mesh position={[-0.55, 0.25, 0]} rotation-z={Math.PI / 2 - 0.08}>
-            <cylinderGeometry args={[0.025, 0.05, 0.5, 10]} />
-            <meshStandardMaterial color={white} roughness={0.35} />
-          </mesh>
-          <mesh position={[-0.8, 0.33, 0]}>
-            <boxGeometry args={[0.1, 0.16, 0.015]} />
-            <meshStandardMaterial color={accent} roughness={0.4} />
-          </mesh>
-          <group ref={tail} position={[-0.8, 0.32, 0.03]}>
-            {[0, Math.PI / 2].map((a) => (
-              <mesh key={a} rotation-z={a}>
-                <boxGeometry args={[0.16, 0.015, 0.005]} />
-                <meshStandardMaterial color="#3a3c40" />
-              </mesh>
-            ))}
-          </group>
-          {/* mast and main rotor */}
-          <mesh position={[0, 0.38, 0]}>
-            <cylinderGeometry args={[0.018, 0.025, 0.06, 8]} />
-            <meshStandardMaterial color="#3a3c40" metalness={0.6} />
-          </mesh>
-          <group ref={rotor} position={[0, 0.41, 0]}>
-            {[0, 1, 2, 3].map((i) => (
-              <mesh key={i} rotation-y={(i * Math.PI) / 2} position={[0, 0, 0]}>
-                <boxGeometry args={[1.3, 0.008, 0.045]} />
-                <meshStandardMaterial color="#2f3236" roughness={0.5} />
-              </mesh>
-            ))}
-          </group>
-          {/* navigation lights and a strobe */}
-          <mesh position={[0, 0.22, 0.17]}>
-            <sphereGeometry args={[0.015, 6, 4]} />
-            <meshBasicMaterial color="#38ff6a" toneMapped={false} />
-          </mesh>
-          <mesh position={[0, 0.22, -0.17]}>
-            <sphereGeometry args={[0.015, 6, 4]} />
-            <meshBasicMaterial color="#ff3a3a" toneMapped={false} />
-          </mesh>
-          <mesh ref={strobe} position={[-0.85, 0.42, 0]}>
-            <sphereGeometry args={[0.02, 6, 4]} />
-            <meshBasicMaterial color="#ffffff" toneMapped={false} />
-          </mesh>
+        <group position={[0, 0.025, 0]}>
+          <Helicopter st={st} night={night} />
         </group>
       </group>
     </group>
