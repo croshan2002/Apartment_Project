@@ -7,6 +7,7 @@ import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
 import { BALCONY_DOOR_H, DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
+import LiveCity from './LiveCity'
 import { fabric, grain, marble, painting, panorama, plaster, tiled, tiles, view, woodFloor } from './textures'
 import { prefersReducedMotion } from '@/lib/store'
 
@@ -370,6 +371,18 @@ function Lounge() {
 /* round black-marble drum table with a candle */
 function Drum() {
   const m = marble()
+  const flame = useRef()
+  const lamp = useRef()
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime
+    // a candle never burns steadily: layered wobbles, and now and then a gust
+    const f = 0.82 + Math.sin(t * 11) * 0.06 + Math.sin(t * 23 + 1) * 0.05 + Math.sin(t * 3.1) * 0.07
+    if (flame.current) {
+      flame.current.scale.set(1, f, 1)
+      flame.current.rotation.z = Math.sin(t * 2.3) * 0.12
+    }
+    if (lamp.current) lamp.current.intensity = 0.55 * f
+  })
   return (
     <group>
       <mesh position={[0, 0.25, 0]} castShadow receiveShadow>
@@ -380,7 +393,15 @@ function Drum() {
         <cylinderGeometry args={[0.04, 0.04, 0.1, 16]} />
         <meshStandardMaterial color="#d8a85a" transparent opacity={0.6} emissive="#ffb54d" emissiveIntensity={1.5} />
       </mesh>
-      <pointLight position={[0, 0.7, 0]} intensity={0.5} distance={1.6} color="#ffb060" />
+      <mesh ref={flame} position={[0, 0.63, 0]}>
+        <sphereGeometry args={[0.012, 8, 6]} />
+        <meshBasicMaterial color="#ffd27a" toneMapped={false} />
+        <mesh position={[0, 0.018, 0]} scale={[0.6, 1.8, 0.6]}>
+          <sphereGeometry args={[0.012, 8, 6]} />
+          <meshBasicMaterial color="#fff3c8" toneMapped={false} />
+        </mesh>
+      </mesh>
+      <pointLight ref={lamp} position={[0, 0.7, 0]} intensity={0.5} distance={1.6} color="#ffb060" />
     </group>
   )
 }
@@ -1056,19 +1077,16 @@ function Ceiling({ room }) {
   )
 }
 
-/* the city all round, far away: what you see from the balcony */
-function Backdrop({ layout, night }) {
+/* the city all round: the painted skyline far away, and the living city below the flat */
+function Backdrop({ layout, night, floor }) {
   const map = panorama(night)
   return (
-    <group position={[layout.W / 2, 1.6, layout.D / 2]}>
-      <mesh>
-        <cylinderGeometry args={[40, 40, 60, 48, 1, true]} />
+    <group position={[layout.W / 2, 0, layout.D / 2]}>
+      <mesh position={[0, 1.6, 0]}>
+        <cylinderGeometry args={[400, 400, 600, 64, 1, true]} />
         <meshBasicMaterial map={map} side={THREE.BackSide} toneMapped={false} fog={false} />
       </mesh>
-      <mesh position={[0, -29.9, 0]} rotation-x={-Math.PI / 2}>
-        <circleGeometry args={[40, 48]} />
-        <meshBasicMaterial color={night ? '#0d1022' : '#5f7d5a'} />
-      </mesh>
+      <LiveCity night={night} floor={floor} />
     </group>
   )
 }
@@ -1454,7 +1472,7 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
 
 /* ---------- the viewer ---------- */
 
-export default function Interior({ type, title, subtitle, onClose, theme }) {
+export default function Interior({ type, title, subtitle, onClose, theme, floor = 8 }) {
   const layout = useMemo(() => layoutFor(type), [type])
   const [open, setOpen] = useState({})
   const [hover, setHover] = useState(null)
@@ -1652,12 +1670,13 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
           className="viz__canvas"
           dpr={dpr}
           shadows="percentage"
-          camera={{ fov: 70, near: 0.05, far: 60 }}
+          camera={{ fov: 70, near: 0.05, far: 1000 }}
           gl={{ antialias: true, powerPreference: 'high-performance' }}
           onPointerMissed={() => setHover(null)}
         >
           <color attach="background" args={[night ? '#1b2f7a' : '#5d9fdc']} />
-          <Backdrop layout={layout} night={night} />
+          <fog attach="fog" args={[night ? '#3b3d75' : '#b9c8d4', 60, 270]} />
+          <Backdrop layout={layout} night={night} floor={floor} />
           {/* soft studio reflections for marble, steel and glossy cabinets */}
           <Environment resolution={64} frames={1}>
             <Lightformer form="rect" intensity={2} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[8, 8, 1]} />

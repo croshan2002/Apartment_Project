@@ -276,6 +276,7 @@ export default function Explorer({ theme, mounted }) {
             <Interior
               type={tour.type}
               theme={theme}
+              floor={tour.home ? tour.home.floor : 8}
               title={tour.home ? `Flat ${tour.home.id}, ${TYPES[tour.type].name}` : `${TYPES[tour.type].name} sample flat`}
               subtitle={tour.home ? `Floor ${tour.home.floor}, ${tour.home.facing}. ${TYPES[tour.type].carpet} sq ft carpet, ${crore(tour.home.price)}. ${STATUS[tour.home.status]}.` : null}
               onClose={closeTour}
