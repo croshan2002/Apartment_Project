@@ -385,11 +385,11 @@ function Traffic({ night }) {
           </instancedMesh>
           <instancedMesh ref={lampF} args={[null, null, cars.length]} frustumCulled={false}>
             <boxGeometry args={[1.5, 0.16, 0.06]} />
-            <meshBasicMaterial color={[5, 4.6, 3.8]} toneMapped={false} fog={false} />
+            <meshBasicMaterial color={[2, 1.85, 1.55]} toneMapped={false} fog={false} />
           </instancedMesh>
           <instancedMesh ref={lampR} args={[null, null, cars.length]} frustumCulled={false}>
             <boxGeometry args={[1.6, 0.14, 0.06]} />
-            <meshBasicMaterial color={[4, 0.25, 0.12]} toneMapped={false} fog={false} />
+            <meshBasicMaterial color={[2, 0.14, 0.07]} toneMapped={false} fog={false} />
           </instancedMesh>
         </>
       )}
@@ -526,7 +526,7 @@ function Lamps({ night }) {
     <group>
       <instancedMesh ref={(m) => ((heads.current = m), set(m, 8))} args={[null, null, spots.length]} frustumCulled={false}>
         <sphereGeometry args={[0.45, 8, 6]} />
-        <meshBasicMaterial color={[4, 3, 1.8]} toneMapped={false} fog={false} />
+        <meshBasicMaterial color={[2, 1.55, 0.95]} toneMapped={false} fog={false} />
       </instancedMesh>
       <instancedMesh ref={(m) => ((pools.current = m), set(m, 0.3))} args={[poolGeo, null, spots.length]} frustumCulled={false}>
         <meshBasicMaterial map={glow()} color="#ffb766" transparent opacity={0.55} blending={THREE.AdditiveBlending} depthWrite={false} fog={false} toneMapped={false} />
@@ -607,7 +607,7 @@ function Beacons({ blocks }) {
   return (
     <instancedMesh ref={set} args={[null, null, tall.length]} frustumCulled={false}>
       <sphereGeometry args={[0.7, 8, 6]} />
-      <meshBasicMaterial ref={mat} color={[4, 0.4, 0.3]} transparent toneMapped={false} fog={false} />
+      <meshBasicMaterial ref={mat} color={[2.2, 0.25, 0.18]} transparent toneMapped={false} fog={false} />
     </instancedMesh>
   )
 }
@@ -679,7 +679,7 @@ function Plane({ night, eye }) {
       </mesh>
       <mesh ref={strobe} position={[3, 0, 0]}>
         <sphereGeometry args={[1.6, 6, 4]} />
-        <meshBasicMaterial color={[6, 6, 6]} toneMapped={false} fog={false} />
+        <meshBasicMaterial color={[2.5, 2.5, 2.5]} toneMapped={false} fog={false} />
       </mesh>
     </group>
   )
