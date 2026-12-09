@@ -1335,3 +1335,36 @@ html[data-theme='dark'] .tower__stage {
     radial-gradient(60% 40% at 50% 100%, rgba(120, 90, 200, 0.35), transparent),
     linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 45%, var(--sky-low) 72%, var(--sky-bottom) 100%);
 }
+
+/* rooftop view buttons on the tower stage */
+.roofbar {
+  position: absolute;
+  right: 1rem;
+  top: 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  z-index: 2;
+}
+.roofbar__btn {
+  min-height: 40px;
+  padding: 0 0.95rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.88rem;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  transition: transform 0.12s var(--ease-out);
+}
+.roofbar__btn:active {
+  transform: scale(0.97);
+}
+.roofbar__btn[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}

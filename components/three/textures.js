@@ -458,3 +458,42 @@ export const groundFade = () =>
     g.fillStyle = grd
     g.fillRect(0, 0, W, H)
   }, { repeat: false, color: false })
+
+/* pool water: blue with bright wavy caustic lines; tiles, so its offset can drift */
+export const poolWater = () =>
+  make('pool', 256, 256, (g, W, H) => {
+    const r = rng(21)
+    g.fillStyle = '#2fa6c8'
+    g.fillRect(0, 0, W, H)
+    g.lineWidth = 2
+    for (let i = 0; i < 40; i++) {
+      g.strokeStyle = `rgba(220,250,255,${0.15 + r() * 0.35})`
+      const x = r() * W
+      const y = r() * H
+      g.beginPath()
+      g.moveTo(x, y)
+      for (let k = 1; k < 6; k++) g.quadraticCurveTo(x + k * 14 - 7, y + (r() - 0.5) * 22, x + k * 14, y + (r() - 0.5) * 10)
+      g.stroke()
+    }
+  })
+
+/* the helipad marking: a yellow ring and a white H on dark asphalt */
+export const helipad = () =>
+  make('helipad', 512, 512, (g, W, H) => {
+    g.fillStyle = '#34373c'
+    g.fillRect(0, 0, W, H)
+    g.strokeStyle = '#f2c230'
+    g.lineWidth = 22
+    g.beginPath()
+    g.arc(W / 2, H / 2, W * 0.4, 0, Math.PI * 2)
+    g.stroke()
+    g.strokeStyle = '#ffffff'
+    g.lineWidth = 6
+    g.beginPath()
+    g.arc(W / 2, H / 2, W * 0.47, 0, Math.PI * 2)
+    g.stroke()
+    g.fillStyle = '#ffffff'
+    g.fillRect(W * 0.33, H * 0.3, W * 0.08, H * 0.4)
+    g.fillRect(W * 0.59, H * 0.3, W * 0.08, H * 0.4)
+    g.fillRect(W * 0.33, H * 0.46, W * 0.34, H * 0.08)
+  }, { repeat: false })

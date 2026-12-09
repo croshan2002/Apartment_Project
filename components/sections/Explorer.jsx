@@ -28,6 +28,9 @@ export default function Explorer({ theme, mounted }) {
   const [webgl, setWebgl] = useState(true)
   // Visualize V2: the walk-through of one flat (or a sample of a type)
   const [tour, setTour] = useState(null)
+  // the rooftop: a closer view of the pool and helipad, and a button to fly the helicopter
+  const [roof, setRoof] = useState(false)
+  const [heliGo, setHeliGo] = useState(0)
   const stage = useRef()
   const labels = useRef({})
 
@@ -44,6 +47,7 @@ export default function Explorer({ theme, mounted }) {
   const floorHomes = floor ? BY_FLOOR[floor] : []
 
   const pickFloor = (f) => {
+    setRoof(false)
     setFloor(f)
     setHomeId(null)
     setHovered(null)
@@ -219,6 +223,8 @@ export default function Explorer({ theme, mounted }) {
                 onPick={pickHome}
                 labelRefs={labels}
                 running={running && !tour}
+                roofView={roof}
+                heliGo={heliGo}
               />
             </SceneBoundary>
           )}
@@ -245,7 +251,19 @@ export default function Explorer({ theme, mounted }) {
                 </button>
               )
             })}
-          {hovered && !floor && (
+          {mounted && webgl && !floor && (
+            <div className="roofbar">
+              <button className="roofbar__btn" aria-pressed={roof} onClick={() => setRoof((v) => !v)}>
+                {roof ? '← Back to the tower' : '🏊 Rooftop pool & helipad'}
+              </button>
+              {roof && (
+                <button className="roofbar__btn" onClick={() => setHeliGo((n) => n + 1)}>
+                  🚁 Fly the helicopter
+                </button>
+              )}
+            </div>
+          )}
+          {hovered && !floor && !roof && (
             <p className="hover-tag" aria-hidden="true">
               Floor {hovered}: {BY_FLOOR[hovered].filter((h) => h.status === 'available').length} of 4 available
             </p>

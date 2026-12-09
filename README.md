@@ -19,6 +19,7 @@ NEXT_PUBLIC_SITE_URL=https://your-domain.com
 ## What's on the page
 
 - **The tower**: an evening view of the block: floor-to-ceiling glass glowing warm from the flats, glass-railed balconies framed by beige stone pilasters with LED light lines, a lit lobby and crown, a forecourt with a fountain, gate and name board, palms, street lamps, cars driving past and a lit city skyline behind. Each flat's balcony has a light strip in its availability colour (green available, amber on hold, grey sold), and flats that don't match the filters go dark. One floor's facade is built once and merged into a few geometries (one per material), then reused by all 18 floors, so it stays cheap to draw.
+- **Rooftop**: the **🏊 Rooftop pool & helipad** button closes in on the roof: a lit pool with shimmering water, a timber deck with loungers and umbrellas, and a helipad. A helicopter spins up, takes off, circles the tower and lands again, on its own every so often or straight away with **🚁 Fly the helicopter**.
   - **Hover a floor** and it slides out like a drawer.
   - **Click a floor** (or pick one from the list) and the floors above lift away while the camera turns from the isometric view to a straight-down plan. The flats flatten into a floor plan with walls and room partitions, and each flat gets a label with its number, type and price.
   - Tap a flat on the plan or in the list for its price, facing and status, then call to reserve it.

@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { PROJECT, UNITS, TYPES } from '@/lib/content'
 import { prefersReducedMotion } from '@/lib/store'
 import { boxGeo, crownGeometry, facadeGeometry, groundFloorGeometry, merge, useFacadeMaterials } from './Facade'
-import { cityGlow, cityWindows, glow, groundFade, nameBoard } from './textures'
+import { cityGlow, cityWindows, glow, groundFade, helipad, nameBoard, poolWater } from './textures'
 
 const S = 0.25 // metres → world units on the floor plate
 const FH = 0.46 // floor to floor
@@ -205,7 +205,8 @@ function Floor({ f, homes, theme, matches, hovered, setHovered, selectedFloor, o
 }
 
 /* camera: isometric ortho view of the tower ↔ straight-down plan of the chosen floor */
-function Rig({ selectedFloor, plan, homes, labelRefs }) {
+function Rig({ selectedFloor, plan, homes, labelRefs, roofView }) {
+  const roofT = useRef(0)
   const { camera, size } = useThree()
   const qIso = useMemo(() => {
     const c = new THREE.PerspectiveCamera()
@@ -213,6 +214,13 @@ function Rig({ selectedFloor, plan, homes, labelRefs }) {
     c.lookAt(0, 0, 0)
     return c.quaternion.clone()
   }, [])
+  const qRoof = useMemo(() => {
+    const c = new THREE.PerspectiveCamera()
+    c.position.set(9, 11, 12)
+    c.lookAt(0, 0, 0)
+    return c.quaternion.clone()
+  }, [])
+  const qMix = useMemo(() => new THREE.Quaternion(), [])
   const qTop = useMemo(() => {
     const c = new THREE.PerspectiveCamera()
     c.position.set(0, 10, 0)
@@ -234,13 +242,20 @@ function Rig({ selectedFloor, plan, homes, labelRefs }) {
     const narrow = size.width < 760
     goal.set(narrow ? 0 : -1.2 * (1 - m), selectedFloor ? floorY(selectedFloor) + 0.1 : towerH / 2, 0)
     if (!selectedFloor) goal.y = towerH / 2 - 0.3
+    // rooftop view: close in on the pool and helipad
+    roofT.current = THREE.MathUtils.lerp(roofT.current, roofView && !selectedFloor ? 1 : 0, ease(2.6, dt))
+    const r = roofT.current
+    goal.x *= 1 - r
+    goal.y = THREE.MathUtils.lerp(goal.y, towerH + 0.7, r)
     target.lerp(goal, ease(5, dt))
-    camera.quaternion.slerpQuaternions(qIso, qTop, m)
+    qMix.slerpQuaternions(qIso, qRoof, r)
+    camera.quaternion.slerpQuaternions(qMix, qTop, m)
     fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
     camera.position.copy(target).addScaledVector(fwd, -40)
     const zIso = Math.min(size.width / 12, size.height / (towerH * 1.35))
     const zPlan = Math.min(size.width / (24 * S * 1.15), size.height / (14 * S * 1.5))
-    camera.zoom = THREE.MathUtils.lerp(zIso, zPlan, m * m)
+    const zRoof = Math.min(size.width / 9.5, size.height / 6.5)
+    camera.zoom = THREE.MathUtils.lerp(THREE.MathUtils.lerp(zIso, zRoof, r), zPlan, m * m)
     camera.updateProjectionMatrix()
 
     // unit labels follow their units on screen in plan view (no React renders)
@@ -472,7 +487,258 @@ function City({ theme }) {
   )
 }
 
-function Podium({ theme, open, fmats }) {
+/* the rooftop pool: lit water that shimmers, a timber deck, loungers and umbrellas */
+function PoolDeck({ night }) {
+  const water = useMemo(() => {
+    const t = poolWater().clone()
+    t.repeat.set(2.4, 1.6)
+    t.needsUpdate = true
+    return t
+  }, [])
+  const mat = useRef()
+  useFrame(({ clock }, dt) => {
+    water.offset.x += dt * 0.04
+    water.offset.y += dt * 0.025
+    if (mat.current) mat.current.emissiveIntensity = (night ? 0.9 : 0.45) + Math.sin(clock.elapsedTime * 1.3) * 0.06
+  })
+  const y = 0.03
+  return (
+    <group position={[0, y, 0]}>
+      {/* timber deck and the pool's white stone edge */}
+      <mesh position={[-1.5, 0.01, 0]} receiveShadow>
+        <boxGeometry args={[2.9, 0.02, 3.0]} />
+        <meshStandardMaterial color="#9a7454" roughness={0.8} />
+      </mesh>
+      <mesh position={[-1.55, 0.035, -0.45]} receiveShadow>
+        <boxGeometry args={[2.5, 0.03, 1.5]} />
+        <meshStandardMaterial color="#eeeae3" roughness={0.6} />
+      </mesh>
+      <mesh position={[-1.55, 0.052, -0.45]} rotation-x={-Math.PI / 2}>
+        <planeGeometry args={[2.36, 1.36]} />
+        <meshStandardMaterial ref={mat} map={water} emissiveMap={water} emissive="#4cc3e6" emissiveIntensity={0.5} roughness={0.05} metalness={0.1} />
+      </mesh>
+      {/* loungers facing the pool */}
+      {[-2.5, -1.95, -1.4, -0.85].map((x, i) => (
+        <group key={i} position={[x, 0.02, 0.85]}>
+          <mesh position={[0, 0.04, 0]} castShadow>
+            <boxGeometry args={[0.2, 0.03, 0.46]} />
+            <meshStandardMaterial color="#f4f1ea" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, 0.08, 0.2]} rotation-x={0.7} castShadow>
+            <boxGeometry args={[0.2, 0.03, 0.16]} />
+            <meshStandardMaterial color="#f4f1ea" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, 0.02, 0]}>
+            <boxGeometry args={[0.18, 0.03, 0.42]} />
+            <meshStandardMaterial color="#5a4636" />
+          </mesh>
+        </group>
+      ))}
+      {/* umbrellas */}
+      {[-2.25, -1.1].map((x, i) => (
+        <group key={i} position={[x, 0.02, 1.25]}>
+          <mesh position={[0, 0.2, 0]}>
+            <cylinderGeometry args={[0.012, 0.012, 0.4, 6]} />
+            <meshStandardMaterial color="#d9d4ca" />
+          </mesh>
+          <mesh position={[0, 0.4, 0]} castShadow>
+            <coneGeometry args={[0.32, 0.12, 8]} />
+            <meshStandardMaterial color={i ? '#e8dcc6' : '#f1e8d8'} roughness={0.9} />
+          </mesh>
+        </group>
+      ))}
+      {/* planters along the deck */}
+      {[-2.75, -0.25].map((x, i) => (
+        <mesh key={i} position={[x, 0.1, 1.45]} castShadow>
+          <icosahedronGeometry args={[0.14, 0]} />
+          <meshStandardMaterial color="#4f8a46" flatShading roughness={0.9} />
+        </mesh>
+      ))}
+      {night && <pointLight position={[-1.55, 0.3, -0.45]} color="#7fdcff" intensity={2.5} distance={3} />}
+    </group>
+  )
+}
+
+/* the helipad: a marked pad with edge lights, and a helicopter that takes off, circles the tower
+   and lands again. It flies on its own every so often, and whenever someone presses the button. */
+const PAD = [1.55, 0]
+const T = { spin: 2, up: 2.6, fly: 11, down: 2.8, stop: 2.5, rest: 12 }
+function flightPos(s, out) {
+  // out and round the tower, back to the pad: radius and height rise and fall with sin(πs)
+  const a = Math.atan2(PAD[1], PAD[0]) + s * Math.PI * 2
+  const r = Math.hypot(PAD[0], PAD[1]) + 3.4 * Math.sin(Math.PI * s)
+  out.set(Math.cos(a) * r, 1.4 + 0.9 * Math.sin(Math.PI * s), Math.sin(a) * r)
+  return out
+}
+
+function Helipad({ night, heliGo }) {
+  const map = helipad()
+  const heli = useRef()
+  const rotor = useRef()
+  const tail = useRef()
+  const lights = useRef([])
+  const strobe = useRef()
+  const st = useRef({ phase: 'rest', t: 8, rpm: 0, go: heliGo })
+  const p = useMemo(() => new THREE.Vector3(), [])
+  const q = useMemo(() => new THREE.Vector3(), [])
+  useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.1)
+    const s = st.current
+    // a press of the button starts a flight straight away if it's parked
+    if (s.go !== heliGo) {
+      s.go = heliGo
+      if (s.phase === 'rest') {
+        s.phase = 'spin'
+        s.t = 0
+      }
+    }
+    s.t += dt
+    const next = (ph) => {
+      s.phase = ph
+      s.t = 0
+    }
+    if (s.phase === 'rest' && s.t > T.rest) next('spin')
+    else if (s.phase === 'spin' && s.t > T.spin) next('up')
+    else if (s.phase === 'up' && s.t > T.up) next('fly')
+    else if (s.phase === 'fly' && s.t > T.fly) next('down')
+    else if (s.phase === 'down' && s.t > T.down) next('stop')
+    else if (s.phase === 'stop' && s.t > T.stop) next('rest')
+    const wantRpm = s.phase === 'rest' || s.phase === 'stop' ? 0 : 32
+    s.rpm = THREE.MathUtils.lerp(s.rpm, wantRpm, 1 - Math.exp(-dt * (s.phase === 'stop' ? 1.2 : 1.6)))
+    if (rotor.current) rotor.current.rotation.y += s.rpm * dt
+    if (tail.current) tail.current.rotation.z += s.rpm * 1.6 * dt
+    const h = heli.current
+    if (!h) return
+    const smooth = (x) => x * x * (3 - 2 * x)
+    let heading = Math.PI / 2
+    let pitch = 0
+    let roll = 0
+    if (s.phase === 'up' || s.phase === 'down') {
+      const k = smooth(Math.min(1, s.t / (s.phase === 'up' ? T.up : T.down)))
+      const y = s.phase === 'up' ? k * 1.4 : (1 - k) * 1.4
+      h.position.set(PAD[0], y, PAD[1])
+      flightPos(0.001, q)
+      heading = Math.atan2(-(q.z - PAD[1]), q.x - PAD[0])
+      pitch = s.phase === 'up' ? -0.08 * k : -0.08 * (1 - k)
+    } else if (s.phase === 'fly') {
+      const k = smooth(Math.min(1, s.t / T.fly))
+      flightPos(k, p)
+      flightPos(Math.min(1, k + 0.01), q)
+      h.position.copy(p)
+      heading = Math.atan2(-(q.z - p.z), q.x - p.x)
+      pitch = -0.18 * Math.sin(Math.PI * k)
+      roll = 0.3 * Math.sin(Math.PI * k)
+    } else {
+      h.position.set(PAD[0], 0, PAD[1])
+    }
+    h.rotation.set(0, heading, 0)
+    h.rotateZ(pitch)
+    h.rotateX(roll)
+    // the pad's edge lights blink in turn; the helicopter's strobe flashes
+    const t = clock.elapsedTime
+    lights.current.forEach((m, i) => {
+      if (m) m.color.set((Math.floor(t * 3) + i) % 6 === 0 ? '#ffffff' : '#46e07a')
+    })
+    if (strobe.current) strobe.current.visible = Math.floor(t * 2.5) % 3 === 0
+  })
+  const white = '#f3f2ee'
+  const accent = '#b8322f'
+  return (
+    <group position={[0, 0.03, 0]}>
+      <mesh position={[PAD[0], 0.02, PAD[1]]} rotation-x={-Math.PI / 2} receiveShadow>
+        <circleGeometry args={[1.05, 48]} />
+        <meshStandardMaterial map={map} roughness={0.8} />
+      </mesh>
+      {Array.from({ length: 12 }, (_, i) => {
+        const a = (i / 12) * Math.PI * 2
+        return (
+          <mesh key={i} position={[PAD[0] + Math.cos(a) * 1.08, 0.04, PAD[1] + Math.sin(a) * 1.08]}>
+            <sphereGeometry args={[0.025, 8, 6]} />
+            <meshBasicMaterial ref={(m) => (lights.current[i] = m)} color="#46e07a" toneMapped={false} />
+          </mesh>
+        )
+      })}
+      {night && <pointLight position={[PAD[0], 0.4, PAD[1]]} color="#a8ffc8" intensity={1.2} distance={2.5} />}
+      {/* the helicopter: nose along local +x */}
+      <group ref={heli} position={[PAD[0], 0, PAD[1]]}>
+        <group position={[0, 0.03, 0]}>
+          {/* skids */}
+          {[-0.14, 0.14].map((z) => (
+            <group key={z}>
+              <mesh position={[0, 0.02, z]} rotation-z={Math.PI / 2}>
+                <cylinderGeometry args={[0.012, 0.012, 0.62, 6]} />
+                <meshStandardMaterial color="#2b2d31" metalness={0.6} roughness={0.4} />
+              </mesh>
+              {[-0.13, 0.13].map((x) => (
+                <mesh key={x} position={[x, 0.07, z * 0.8]} rotation-x={z > 0 ? 0.35 : -0.35}>
+                  <cylinderGeometry args={[0.008, 0.008, 0.11, 5]} />
+                  <meshStandardMaterial color="#2b2d31" />
+                </mesh>
+              ))}
+            </group>
+          ))}
+          {/* body, cabin glass, tail */}
+          <mesh position={[0, 0.2, 0]} scale={[0.36, 0.17, 0.17]} castShadow>
+            <sphereGeometry args={[1, 20, 14]} />
+            <meshStandardMaterial color={white} roughness={0.35} metalness={0.2} />
+          </mesh>
+          <mesh position={[0.17, 0.24, 0]} scale={[0.2, 0.12, 0.15]}>
+            <sphereGeometry args={[1, 16, 12]} />
+            <meshStandardMaterial color="#1d2a38" roughness={0.05} metalness={0.6} emissive={night ? '#203040' : '#000'} />
+          </mesh>
+          <mesh position={[0, 0.16, 0]} scale={[0.365, 0.03, 0.172]}>
+            <sphereGeometry args={[1, 20, 8]} />
+            <meshStandardMaterial color={accent} roughness={0.4} />
+          </mesh>
+          <mesh position={[-0.55, 0.25, 0]} rotation-z={Math.PI / 2 - 0.08}>
+            <cylinderGeometry args={[0.025, 0.05, 0.5, 10]} />
+            <meshStandardMaterial color={white} roughness={0.35} />
+          </mesh>
+          <mesh position={[-0.8, 0.33, 0]}>
+            <boxGeometry args={[0.1, 0.16, 0.015]} />
+            <meshStandardMaterial color={accent} roughness={0.4} />
+          </mesh>
+          <group ref={tail} position={[-0.8, 0.32, 0.03]}>
+            {[0, Math.PI / 2].map((a) => (
+              <mesh key={a} rotation-z={a}>
+                <boxGeometry args={[0.16, 0.015, 0.005]} />
+                <meshStandardMaterial color="#3a3c40" />
+              </mesh>
+            ))}
+          </group>
+          {/* mast and main rotor */}
+          <mesh position={[0, 0.38, 0]}>
+            <cylinderGeometry args={[0.018, 0.025, 0.06, 8]} />
+            <meshStandardMaterial color="#3a3c40" metalness={0.6} />
+          </mesh>
+          <group ref={rotor} position={[0, 0.41, 0]}>
+            {[0, 1, 2, 3].map((i) => (
+              <mesh key={i} rotation-y={(i * Math.PI) / 2} position={[0, 0, 0]}>
+                <boxGeometry args={[1.3, 0.008, 0.045]} />
+                <meshStandardMaterial color="#2f3236" roughness={0.5} />
+              </mesh>
+            ))}
+          </group>
+          {/* navigation lights and a strobe */}
+          <mesh position={[0, 0.22, 0.17]}>
+            <sphereGeometry args={[0.015, 6, 4]} />
+            <meshBasicMaterial color="#38ff6a" toneMapped={false} />
+          </mesh>
+          <mesh position={[0, 0.22, -0.17]}>
+            <sphereGeometry args={[0.015, 6, 4]} />
+            <meshBasicMaterial color="#ff3a3a" toneMapped={false} />
+          </mesh>
+          <mesh ref={strobe} position={[-0.85, 0.42, 0]}>
+            <sphereGeometry args={[0.02, 6, 4]} />
+            <meshBasicMaterial color="#ffffff" toneMapped={false} />
+          </mesh>
+        </group>
+      </group>
+    </group>
+  )
+}
+
+function Podium({ theme, open, fmats, heliGo }) {
   const c = COLORS[theme]
   const towerH = BASE + PROJECT.floors * FH
   const roof = useRef()
@@ -582,10 +848,8 @@ function Podium({ theme, open, fmats }) {
         <mesh geometry={crown.stone} material={fmats.stone} position={[0, 0.03, 0]} castShadow />
         <mesh geometry={crown.white} material={fmats.white} position={[0, 0.03, 0]} castShadow />
         <mesh geometry={crown.led} material={fmats.led} position={[0, 0.03, 0]} />
-        <mesh position={[-0.9, 0.05, -0.3]}>
-          <boxGeometry args={[3, 0.04, 1.2]} />
-          <meshStandardMaterial color="#3fb3c9" emissive="#2a9fc0" emissiveIntensity={0.6} roughness={0.1} />
-        </mesh>
+        <PoolDeck night={night} />
+        <Helipad night={night} heliGo={heliGo} />
       </group>
       {/* ground: dusk-lit lawns round the plot */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
@@ -597,7 +861,7 @@ function Podium({ theme, open, fmats }) {
   )
 }
 
-export default function Scene({ theme, homesByFloor, matches, hovered, setHovered, selectedFloor, onFloor, selectedHome, onPick, labelRefs, running }) {
+export default function Scene({ theme, homesByFloor, matches, hovered, setHovered, selectedFloor, onFloor, selectedHome, onPick, labelRefs, running, roofView, heliGo }) {
   const plan = useRef(0)
   const facade = useMemo(() => facadeGeometry(), [])
   const fmats = useFacadeMaterials(theme)
@@ -624,7 +888,7 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
         <Lightformer form="rect" intensity={0.8} position={[0, 8, 4]} rotation-x={Math.PI / 2} scale={[10, 4, 1]} color="#9fb0ff" />
         <Lightformer form="rect" intensity={1.2} position={[6, 1, 8]} scale={[10, 2, 1]} color="#ffb48a" />
       </Environment>
-      <Podium theme={theme} open={!!selectedFloor} fmats={fmats} />
+      <Podium theme={theme} open={!!selectedFloor} fmats={fmats} heliGo={heliGo} />
       {Array.from({ length: PROJECT.floors }, (_, i) => i + 1).map((f) => (
         <Floor
           key={f}
@@ -643,7 +907,7 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
           fmats={fmats}
         />
       ))}
-      <Rig selectedFloor={selectedFloor} plan={plan} homes={selHomes} labelRefs={labelRefs} />
+      <Rig selectedFloor={selectedFloor} plan={plan} homes={selHomes} labelRefs={labelRefs} roofView={roofView} />
     </Canvas>
   )
 }
