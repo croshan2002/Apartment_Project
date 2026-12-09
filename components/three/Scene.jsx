@@ -206,8 +206,9 @@ function Floor({ f, homes, theme, matches, hovered, setHovered, selectedFloor, o
 }
 
 /* camera: isometric ortho view of the tower ↔ straight-down plan of the chosen floor */
-function Rig({ selectedFloor, plan, homes, labelRefs, roofView }) {
+function Rig({ selectedFloor, plan, homes, labelRefs, roofView, heliWorld }) {
   const roofT = useRef(0)
+  const follow = useRef(0)
   const { camera, size } = useThree()
   const qIso = useMemo(() => {
     const c = new THREE.PerspectiveCamera()
@@ -248,6 +249,12 @@ function Rig({ selectedFloor, plan, homes, labelRefs, roofView }) {
     const r = roofT.current
     goal.x *= 1 - r
     goal.y = THREE.MathUtils.lerp(goal.y, towerH + 0.7, r)
+    // in the rooftop view the camera drifts after the helicopter while it flies
+    follow.current = THREE.MathUtils.lerp(follow.current, heliWorld.flying ? r : 0, ease(1.2, dt))
+    const f = follow.current * 0.45
+    goal.x += (heliWorld.pos.x - goal.x) * f
+    goal.y += (heliWorld.pos.y - goal.y) * f
+    goal.z += (heliWorld.pos.z - goal.z) * f
     target.lerp(goal, ease(5, dt))
     qMix.slerpQuaternions(qIso, qRoof, r)
     camera.quaternion.slerpQuaternions(qMix, qTop, m)
@@ -563,31 +570,74 @@ function PoolDeck({ night }) {
 /* the helipad: a marked pad with edge lights, and a helicopter that takes off, circles the tower
    and lands again. It flies on its own every so often, and whenever someone presses the button. */
 const PAD = [1.55, 0]
-const T = { spin: 2.5, up: 3.2, fly: 12, down: 3.6, stop: 3, rest: 12 }
-const CRUISE = 1.5
-function flightPos(s, out) {
-  // out and round the tower, back to the pad: radius and height rise and fall with sin(πs)
-  const a = Math.atan2(PAD[1], PAD[0]) + s * Math.PI * 2
-  const r = Math.hypot(PAD[0], PAD[1]) + 3.4 * Math.sin(Math.PI * s)
-  out.set(Math.cos(a) * r, CRUISE + 0.9 * Math.sin(Math.PI * s), Math.sin(a) * r)
-  return out
-}
-const smooth = (x) => x * x * (3 - 2 * x)
+/*
+  The flight is simulated rather than keyframed: a route is laid out as a smooth curve, the
+  helicopter speeds up and slows down along it like a real aircraft (never faster than it can
+  stop), and its attitude comes from its actual acceleration: it pitches nose-down to speed up,
+  nose-up to slow down, and banks by the angle a real helicopter needs for each turn.
+*/
+const HOVER = 0.42
+const VMAX = 1.25 // units per second at cruise
+const ACC = 0.32 // how hard it speeds up and slows down
+const ROUTE = (() => {
+  const P = (x, y, z) => new THREE.Vector3(x, y, z)
+  return new THREE.CatmullRomCurve3(
+    [
+      P(PAD[0], HOVER, PAD[1]),
+      P(PAD[0] + 0.35, HOVER + 0.55, PAD[1] + 0.6),
+      P(PAD[0] + 1.2, 1.6, PAD[1] + 2.4),
+      P(1.5, 2.2, 5.2),
+      P(-2.8, 2.6, 4.6),
+      P(-5.2, 2.5, 1.0),
+      P(-4.6, 2.3, -3.2),
+      P(-1.0, 2.1, -4.8),
+      P(3.4, 1.8, -4.0),
+      P(5.0, 1.3, -1.6),
+      P(3.6, 1.05, -0.5),
+      P(PAD[0] + 0.6, 0.6, PAD[1] - 0.15),
+      P(PAD[0], HOVER, PAD[1]),
+    ],
+    false,
+    'centripetal'
+  )
+})()
+const ROUTE_LEN = ROUTE.getLength()
+const WAIT = { spin: 3.2, rest: 14, stop: 4 }
 
-function Helipad({ night, heliGo }) {
+function Helipad({ night, heliGo, heliWorld }) {
   const map = helipad()
   const heli = useRef()
+  const body = useRef()
   const wash = useRef()
+  const blob = useRef()
   const lights = useRef([])
-  const st = useRef({ phase: 'rest', t: 8, rpm: 0, go: heliGo, yaw: Math.PI / 2, pitch: 0, roll: 0 })
-  const p = useMemo(() => new THREE.Vector3(), [])
-  const q = useMemo(() => new THREE.Vector3(), [])
-  const q2 = useMemo(() => new THREE.Vector3(), [])
+  const st = useRef({
+    phase: 'rest',
+    t: 9,
+    rpm: 0,
+    go: heliGo,
+    d: 0, // distance flown along the route
+    v: 0, // speed along the route
+    pos: new THREE.Vector3(PAD[0], 0, PAD[1]),
+    vel: new THREE.Vector3(),
+    acc: new THREE.Vector3(),
+    yaw: Math.PI / 2,
+    pitch: 0,
+    roll: 0,
+    load: 1,
+    bounce: 0,
+    bounceV: 0,
+    airborne: false,
+  })
+  const prev = useMemo(() => new THREE.Vector3(), [])
+  const prevVel = useMemo(() => new THREE.Vector3(), [])
+  const tmp = useMemo(() => new THREE.Vector3(), [])
+  const target = useMemo(() => new THREE.Vector3(), [])
   useFrame(({ clock }, delta) => {
-    const dt = Math.min(delta, 0.1)
+    const dt = Math.min(delta, 0.05)
+    if (dt <= 0) return
     const s = st.current
     const t = clock.elapsedTime
-    // a press of the button starts a flight straight away if it's parked
     if (s.go !== heliGo) {
       s.go = heliGo
       if (s.phase === 'rest') {
@@ -596,79 +646,121 @@ function Helipad({ night, heliGo }) {
       }
     }
     s.t += dt
-    const next = (ph) => {
+    const go = (ph) => {
       s.phase = ph
       s.t = 0
-      s.fromYaw = s.yaw
     }
-    // turn the short way round from one heading to another
-    const turnTo = (a, b, k) => a + (THREE.MathUtils.euclideanModulo(b - a + Math.PI, Math.PI * 2) - Math.PI) * k
-    if (s.phase === 'rest' && s.t > T.rest) next('spin')
-    else if (s.phase === 'spin' && s.t > T.spin) next('up')
-    else if (s.phase === 'up' && s.t > T.up) next('fly')
-    else if (s.phase === 'fly' && s.t > T.fly) next('down')
-    else if (s.phase === 'down' && s.t > T.down) next('stop')
-    else if (s.phase === 'stop' && s.t > T.stop) next('rest')
+    // engine start: the rotor creeps, then winds up; shutdown spins down slowly
     const wantRpm = s.phase === 'rest' || s.phase === 'stop' ? 0 : 32
-    s.rpm = THREE.MathUtils.lerp(s.rpm, wantRpm, 1 - Math.exp(-dt * (s.phase === 'stop' ? 0.9 : 1.4)))
+    const rate = s.phase === 'stop' ? 0.55 : s.rpm < 6 ? 0.6 : 1.3
+    s.rpm += (wantRpm - s.rpm) * (1 - Math.exp(-dt * rate))
+
+    // where the helicopter wants to be this frame
+    if (s.phase === 'rest') {
+      target.set(PAD[0], 0, PAD[1])
+      if (s.t > WAIT.rest) go('spin')
+    } else if (s.phase === 'spin') {
+      target.set(PAD[0], 0, PAD[1])
+      if (s.t > WAIT.spin && s.rpm > 29) go('lift')
+    } else if (s.phase === 'lift') {
+      // light on the skids, then up into a steady hover
+      const k = Math.min(1, s.t / 2.6)
+      target.set(PAD[0], HOVER * (k * k * (3 - 2 * k)), PAD[1])
+      if (s.t > 3.4) {
+        go('fly')
+        s.d = 0
+        s.v = 0
+      }
+    } else if (s.phase === 'fly') {
+      // speed up to cruise, and start slowing in time to stop exactly over the pad
+      const left = ROUTE_LEN - s.d
+      const stopDist = (s.v * s.v) / (2 * ACC)
+      if (left <= stopDist + 0.02) s.v = Math.max(0.05, s.v - ACC * dt)
+      else s.v = Math.min(VMAX, s.v + ACC * dt)
+      s.d = Math.min(ROUTE_LEN, s.d + s.v * dt)
+      ROUTE.getPointAt(s.d / ROUTE_LEN, target)
+      if (s.d >= ROUTE_LEN - 0.001) go('settle')
+    } else if (s.phase === 'settle') {
+      // hover, then let down gently onto the skids
+      const k = Math.max(0, Math.min(1, (s.t - 0.8) / 2.4))
+      target.set(PAD[0], HOVER * (1 - k * k * (3 - 2 * k)), PAD[1])
+      if (s.t > 3.4) {
+        go('stop')
+        s.bounceV = -0.35
+      }
+    } else {
+      target.set(PAD[0], 0, PAD[1])
+      if (s.t > WAIT.stop && s.rpm < 0.5) go('rest')
+    }
+
+    // follow the target with a little inertia, so starts and stops are never instant
+    prev.copy(s.pos)
+    s.pos.lerp(target, 1 - Math.exp(-dt * 9))
+    tmp.copy(s.pos).sub(prev).divideScalar(dt)
+    prevVel.copy(s.vel)
+    s.vel.lerp(tmp, 1 - Math.exp(-dt * 6))
+    tmp.copy(s.vel).sub(prevVel).divideScalar(dt)
+    s.acc.lerp(tmp, 1 - Math.exp(-dt * 4))
+    s.airborne = s.pos.y > 0.03
+
+    // heading follows the way it's moving once it's going anywhere
+    const hs = Math.hypot(s.vel.x, s.vel.z)
+    if (hs > 0.12) {
+      const want = Math.atan2(-s.vel.z, s.vel.x)
+      const diff = THREE.MathUtils.euclideanModulo(want - s.yaw + Math.PI, Math.PI * 2) - Math.PI
+      s.yaw += diff * (1 - Math.exp(-dt * 2.2))
+    } else if (s.phase === 'settle' || s.phase === 'lift') {
+      // turn gently to face along the pad while hovering
+      const diff = THREE.MathUtils.euclideanModulo(Math.PI / 2 - s.yaw + Math.PI, Math.PI * 2) - Math.PI
+      s.yaw += diff * (1 - Math.exp(-dt * 0.8))
+    }
+    // attitude from acceleration: forward accel → nose down, lateral accel → bank (tan φ = a/g)
+    const fx = Math.cos(s.yaw)
+    const fz = -Math.sin(s.yaw)
+    const aFwd = s.acc.x * fx + s.acc.z * fz
+    const aSide = s.acc.x * -fz + s.acc.z * fx
+    const g = 2.2 // gravity in scene units, chosen so the tilts look right at this speed
+    const wantPitch = THREE.MathUtils.clamp(-Math.atan2(aFwd, g) - hs * 0.07, -0.32, 0.25)
+    const wantRoll = THREE.MathUtils.clamp(Math.atan2(aSide, g), -0.45, 0.45)
+    const ea = 1 - Math.exp(-dt * 5)
+    s.pitch += (wantPitch - s.pitch) * ea
+    s.roll += (wantRoll - s.roll) * ea
+    s.load = THREE.MathUtils.clamp(1 + s.acc.y / g + Math.abs(s.roll) * 0.4, 0.6, 1.6)
+
+    // touchdown: the skids flex and the body settles with a small bounce
+    s.bounceV += (-s.bounce * 60 - s.bounceV * 9) * dt
+    s.bounce += s.bounceV * dt
+    // a hovering helicopter never sits perfectly still
+    const air = Math.min(1, s.pos.y / 0.2) * Math.min(1, s.rpm / 32)
+    const wob = air * (Math.sin(t * 1.9) * 0.008 + Math.sin(t * 3.7 + 1) * 0.004)
+
     const h = heli.current
     if (!h) return
-    // where it is, which way it points, and how it tilts: nose down to go forward, banked into
-    // the turn, nose up to flare before touching down, a gentle bob while hovering
-    let yaw = Math.PI / 2
-    let pitch = 0
-    let roll = 0
-    flightPos(0, q2)
-    flightPos(0.02, q)
-    const outYaw = Math.atan2(-(q.z - q2.z), q.x - q2.x)
-    if (s.phase === 'up') {
-      // lift to a low hover, turn to face the way out, then climb away
-      const lift = smooth(Math.min(1, s.t / (T.up * 0.45)))
-      const climb = smooth(Math.max(0, (s.t - T.up * 0.55) / (T.up * 0.45)))
-      p.set(PAD[0], lift * 0.45 + climb * (CRUISE - 0.45), PAD[1])
-      yaw = turnTo(Math.PI / 2, outYaw, smooth(Math.min(1, s.t / T.up)))
-      pitch = -0.12 * climb
-      p.y += Math.sin(t * 2.3) * 0.012 * lift
-    } else if (s.phase === 'fly') {
-      const k = smooth(Math.min(1, s.t / T.fly))
-      flightPos(k, p)
-      flightPos(Math.min(1, k + 0.012), q)
-      flightPos(Math.min(1, k + 0.024), q2)
-      yaw = Math.atan2(-(q.z - p.z), q.x - p.x)
-      const yaw2 = Math.atan2(-(q2.z - q.z), q2.x - q.x)
-      const turn = THREE.MathUtils.euclideanModulo(yaw2 - yaw + Math.PI, Math.PI * 2) - Math.PI
-      const speed = Math.sin(Math.PI * k)
-      pitch = -0.22 * speed
-      roll = THREE.MathUtils.clamp(-turn * 9, -0.4, 0.4) * speed
-    } else if (s.phase === 'down') {
-      // come back over the pad, flare (nose up) to stop, hover, then settle on the skids
-      const k = Math.min(1, s.t / T.down)
-      const y = k < 0.6 ? THREE.MathUtils.lerp(CRUISE, 0.35, smooth(k / 0.6)) : THREE.MathUtils.lerp(0.35, 0, smooth((k - 0.6) / 0.4))
-      p.set(PAD[0], y, PAD[1])
-      yaw = turnTo(s.fromYaw ?? Math.PI / 2, Math.PI / 2, smooth(k))
-      pitch = k < 0.5 ? 0.14 * Math.sin((k / 0.5) * Math.PI) : 0
-      if (k < 0.9) p.y += Math.sin(t * 2.3) * 0.012
-    } else {
-      p.set(PAD[0], 0, PAD[1])
+    h.position.set(s.pos.x, Math.max(0, s.pos.y + wob) + s.bounce * 0.04, s.pos.z)
+    h.rotation.set(0, s.yaw, 0)
+    h.rotateZ(s.pitch + air * Math.sin(t * 1.3) * 0.01)
+    h.rotateX(s.roll + air * Math.sin(t * 1.7 + 2) * 0.012)
+    h.getWorldPosition(heliWorld.pos)
+    heliWorld.flying = s.phase === 'fly' || s.phase === 'lift' || s.phase === 'settle'
+
+    // a soft shadow on the roof while it's over the roof, fading as it climbs
+    if (blob.current) {
+      const over = Math.abs(s.pos.x) < 2.9 && Math.abs(s.pos.z) < 1.65
+      blob.current.visible = over
+      blob.current.position.set(s.pos.x, 0.028, s.pos.z)
+      const k = Math.max(0, 1 - s.pos.y / 2.2)
+      blob.current.scale.setScalar(1.1 + s.pos.y * 0.5)
+      blob.current.material.opacity = 0.45 * k
     }
-    // ease the attitude so nothing snaps
-    const e = 1 - Math.exp(-dt * 4)
-    s.pitch = THREE.MathUtils.lerp(s.pitch, pitch, e)
-    s.roll = THREE.MathUtils.lerp(s.roll, roll, e)
-    h.position.copy(p)
-    s.yaw = yaw
-    h.rotation.set(0, yaw, 0)
-    h.rotateZ(s.pitch)
-    h.rotateX(s.roll)
-    // rotor downwash: a ripple spreading over the pad while the rotor is fast and close
+    // rotor downwash: ripples spreading over the pad while the rotor is fast and close
     if (wash.current) {
-      const strength = Math.min(1, s.rpm / 32) * Math.max(0, 1 - p.y / 0.9)
-      const ph = (t * 1.6) % 1
-      wash.current.scale.setScalar(0.5 + ph * 0.9)
+      const strength = Math.min(1, s.rpm / 32) * Math.max(0, 1 - s.pos.y / 0.9)
+      const ph = (t * 1.8) % 1
+      wash.current.position.set(s.pos.x, 0.026, s.pos.z)
+      wash.current.scale.setScalar(0.5 + ph * 1.0)
       wash.current.material.opacity = strength * 0.35 * (1 - ph)
       wash.current.visible = strength > 0.02
     }
-    // the pad's edge lights chase round
     lights.current.forEach((m, i) => {
       if (m) m.color.set((Math.floor(t * 4) + i) % 6 === 0 ? '#ffffff' : '#46e07a')
     })
@@ -679,7 +771,11 @@ function Helipad({ night, heliGo }) {
         <circleGeometry args={[1.05, 48]} />
         <meshStandardMaterial map={map} roughness={0.8} />
       </mesh>
-      <mesh ref={wash} position={[PAD[0], 0.025, PAD[1]]} rotation-x={-Math.PI / 2} visible={false}>
+      <mesh ref={blob} rotation-x={-Math.PI / 2} visible={false}>
+        <planeGeometry args={[1, 0.6]} />
+        <meshBasicMaterial color="#000000" map={glow()} transparent opacity={0} depthWrite={false} />
+      </mesh>
+      <mesh ref={wash} rotation-x={-Math.PI / 2} visible={false}>
         <ringGeometry args={[0.55, 0.7, 48]} />
         <meshBasicMaterial color="#dfe8ee" transparent opacity={0} depthWrite={false} />
       </mesh>
@@ -694,7 +790,7 @@ function Helipad({ night, heliGo }) {
       })}
       {night && <pointLight position={[PAD[0], 0.4, PAD[1]]} color="#a8ffc8" intensity={1.2} distance={2.5} />}
       <group ref={heli} position={[PAD[0], 0, PAD[1]]}>
-        <group position={[0, 0.025, 0]}>
+        <group ref={body} position={[0, 0.025, 0]}>
           <Helicopter st={st} night={night} />
         </group>
       </group>
@@ -702,7 +798,7 @@ function Helipad({ night, heliGo }) {
   )
 }
 
-function Podium({ theme, open, fmats, heliGo }) {
+function Podium({ theme, open, fmats, heliGo, heliWorld }) {
   const c = COLORS[theme]
   const towerH = BASE + PROJECT.floors * FH
   const roof = useRef()
@@ -813,7 +909,7 @@ function Podium({ theme, open, fmats, heliGo }) {
         <mesh geometry={crown.white} material={fmats.white} position={[0, 0.03, 0]} castShadow />
         <mesh geometry={crown.led} material={fmats.led} position={[0, 0.03, 0]} />
         <PoolDeck night={night} />
-        <Helipad night={night} heliGo={heliGo} />
+        <Helipad night={night} heliGo={heliGo} heliWorld={heliWorld} />
       </group>
       {/* ground: dusk-lit lawns round the plot */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
@@ -829,6 +925,7 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
   const plan = useRef(0)
   const facade = useMemo(() => facadeGeometry(), [])
   const fmats = useFacadeMaterials(theme)
+  const heliWorld = useMemo(() => ({ pos: new THREE.Vector3(), flying: false }), [])
   const selHomes = selectedFloor ? homesByFloor[selectedFloor] : UNITS
   return (
     <Canvas
@@ -852,7 +949,7 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
         <Lightformer form="rect" intensity={0.8} position={[0, 8, 4]} rotation-x={Math.PI / 2} scale={[10, 4, 1]} color="#9fb0ff" />
         <Lightformer form="rect" intensity={1.2} position={[6, 1, 8]} scale={[10, 2, 1]} color="#ffb48a" />
       </Environment>
-      <Podium theme={theme} open={!!selectedFloor} fmats={fmats} heliGo={heliGo} />
+      <Podium theme={theme} open={!!selectedFloor} fmats={fmats} heliGo={heliGo} heliWorld={heliWorld} />
       {Array.from({ length: PROJECT.floors }, (_, i) => i + 1).map((f) => (
         <Floor
           key={f}
@@ -871,7 +968,7 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
           fmats={fmats}
         />
       ))}
-      <Rig selectedFloor={selectedFloor} plan={plan} homes={selHomes} labelRefs={labelRefs} roofView={roofView} />
+      <Rig selectedFloor={selectedFloor} plan={plan} homes={selHomes} labelRefs={labelRefs} roofView={roofView} heliWorld={heliWorld} />
     </Canvas>
   )
 }

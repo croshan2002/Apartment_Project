@@ -110,6 +110,7 @@ export default function Helicopter({ st, night }) {
   const tailDisc = useRef()
   const strobe = useRef()
   const beacon = useRef()
+  const beam = useRef()
   const mats = useMemo(
     () => ({
       body: new THREE.MeshStandardMaterial({ color: BODY, roughness: 0.25, metalness: 0.25, envMapIntensity: 1.2 }),
@@ -132,7 +133,10 @@ export default function Helicopter({ st, night }) {
     // blades fade into a blur disc as they speed up; they droop a little when slow
     mats.blade.opacity = 1 - k * 0.8
     mats.blur.opacity = k * 0.28
-    if (blades.current) blades.current.children.forEach((b) => (b.rotation.z = -0.05 * (1 - k)))
+    // at rest the blades droop under their own weight; spinning, they cone upwards with the load
+    const cone = -0.05 * (1 - k) + 0.03 * k * (st.current.load ?? 1)
+    if (blades.current) blades.current.children.forEach((b) => (b.rotation.z = THREE.MathUtils.lerp(b.rotation.z, cone, 1 - Math.exp(-dt * 6))))
+    if (beam.current) beam.current.visible = rpm > 4 && (st.current.airborne ?? false)
     if (disc.current) disc.current.visible = k > 0.05
     if (tailDisc.current) tailDisc.current.visible = k > 0.05
     const t = clock.elapsedTime
@@ -241,12 +245,18 @@ export default function Helicopter({ st, night }) {
           <sphereGeometry args={[0.014, 6, 4]} />
           <meshBasicMaterial color="#ff2a20" toneMapped={false} />
         </mesh>
-        {/* landing light under the nose, on when flying at night */}
+        {/* landing light under the nose, and its beam, at night */}
         {night && (
-          <mesh position={[0.3, -0.11, 0]}>
-            <sphereGeometry args={[0.014, 6, 4]} />
-            <meshBasicMaterial color="#fff7e0" toneMapped={false} />
-          </mesh>
+          <>
+            <mesh position={[0.3, -0.11, 0]}>
+              <sphereGeometry args={[0.014, 6, 4]} />
+              <meshBasicMaterial color="#fff7e0" toneMapped={false} />
+            </mesh>
+            <mesh ref={beam} position={[0.55, -0.42, 0]} rotation-z={-0.75 + Math.PI}>
+              <coneGeometry args={[0.16, 0.75, 20, 1, true]} />
+              <meshBasicMaterial color="#fff1cc" transparent opacity={0.1} depthWrite={false} blending={THREE.AdditiveBlending} side={THREE.DoubleSide} toneMapped={false} />
+            </mesh>
+          </>
         )}
       </group>
     </group>
