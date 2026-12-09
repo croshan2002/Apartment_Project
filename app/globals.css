@@ -13,8 +13,10 @@
   --available: #2e9e6a;
   --hold: #e0a43a;
   --sold: #c9ccd1;
-  --sky-top: #9fcbe8;
-  --sky-bottom: #e6f0f5;
+  --sky-top: #233a86;
+  --sky-mid: #4c5ec0;
+  --sky-low: #9a7fd0;
+  --sky-bottom: #eaa9b4;
   --display: 'Schibsted Grotesk Variable', 'Schibsted Grotesk', system-ui, sans-serif;
   --text: 'Schibsted Grotesk Variable', 'Schibsted Grotesk', system-ui, sans-serif;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -36,8 +38,10 @@ html[data-theme='dark'] {
   --available: #3fbf84;
   --hold: #f0b24a;
   --sold: #3b4049;
-  --sky-top: #0f1a2b;
-  --sky-bottom: #1a2130;
+  --sky-top: #060a1a;
+  --sky-mid: #111a44;
+  --sky-low: #2a2556;
+  --sky-bottom: #3d2b55;
   color-scheme: dark;
 }
 
@@ -608,7 +612,7 @@ html[data-theme='dark'] .theme-toggle .moon {
   min-height: 560px;
   border-radius: 18px;
   overflow: hidden;
-  background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-bottom) 70%, var(--bg) 100%);
+  background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 45%, var(--sky-low) 72%, var(--sky-bottom) 100%);
   border: 1px solid var(--line);
 }
 .tower__canvas {

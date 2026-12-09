@@ -6,8 +6,8 @@ import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
 import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
-import { DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
-import { fabric, grain, marble, painting, plaster, tiled, tiles, view, woodFloor } from './textures'
+import { BALCONY_DOOR_H, DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
+import { fabric, grain, marble, painting, panorama, plaster, tiled, tiles, view, woodFloor } from './textures'
 import { prefersReducedMotion } from '@/lib/store'
 
 /*
@@ -344,6 +344,69 @@ function SideTable() {
   )
 }
 
+/* a wicker lounge chair with a deep cushion, for the balcony */
+function Lounge() {
+  const f = fabric()
+  const weave = '#5b4633'
+  return (
+    <group>
+      <mesh position={[0, 0.36, -0.02]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.38, 0.33, 0.56, 24, 1, true, Math.PI * 0.62, Math.PI * 1.76]} />
+        <meshStandardMaterial color={weave} roughness={1} map={f} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh position={[0, 0.17, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.34, 0.3, 0.3, 24]} />
+        <meshStandardMaterial color={weave} roughness={1} map={f} />
+      </mesh>
+      <mesh position={[0, 0.38, 0.03]} castShadow>
+        <cylinderGeometry args={[0.3, 0.3, 0.12, 24]} />
+        <meshStandardMaterial color="#cfc9c1" roughness={1} map={f} />
+      </mesh>
+      <B p={[0, 0.58, -0.2]} s={[0.46, 0.34, 0.12]} c="#bdb6ad" r={1} map={f} rotation-x={-0.25} />
+    </group>
+  )
+}
+
+/* round black-marble drum table with a candle */
+function Drum() {
+  const m = marble()
+  return (
+    <group>
+      <mesh position={[0, 0.25, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.22, 0.22, 0.5, 28]} />
+        <meshStandardMaterial color="#2a2a2e" roughness={0.15} metalness={0.1} map={m} />
+      </mesh>
+      <mesh position={[0, 0.56, 0]}>
+        <cylinderGeometry args={[0.04, 0.04, 0.1, 16]} />
+        <meshStandardMaterial color="#d8a85a" transparent opacity={0.6} emissive="#ffb54d" emissiveIntensity={1.5} />
+      </mesh>
+      <pointLight position={[0, 0.7, 0]} intensity={0.5} distance={1.6} color="#ffb060" />
+    </group>
+  )
+}
+
+/* tall dark planter with long leaves */
+function Planter({ small }) {
+  const k = small ? 0.7 : 1
+  return (
+    <group scale={k}>
+      <mesh position={[0, 0.3, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.2, 0.17, 0.6, 20]} />
+        <meshStandardMaterial color="#2f2d2b" roughness={0.5} />
+      </mesh>
+      {Array.from({ length: 9 }, (_, i) => {
+        const a = (i / 9) * Math.PI * 2 + 0.3
+        return (
+          <mesh key={`l${i}`} position={[Math.cos(a) * 0.14, 0.92, Math.sin(a) * 0.14]} rotation={[Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5]} scale={[0.07, 0.42, 0.025]} castShadow>
+            <sphereGeometry args={[1, 8, 6]} />
+            <meshStandardMaterial color={i % 2 ? '#3f7a3a' : '#5f9a4e'} roughness={0.85} />
+          </mesh>
+        )
+      })}
+    </group>
+  )
+}
+
 function ShoeCabinet({ id }) {
   const w = 1.0
   const h = 1.0
@@ -607,6 +670,14 @@ function TvUnit({ id }) {
       ))}
       <Hinged id={`${id}-cab`} label="TV cabinet" pos={[-w / 2, 0.1, d / 2]} s={1} w={w / 2} h={0.44} c="#6b5442" handle="#c9b79c" />
       <Hinged id={`${id}-cab`} label="TV cabinet" pos={[w / 2, 0.1, d / 2]} s={-1} w={w / 2} h={0.44} c="#6b5442" handle="#c9b79c" />
+      {/* a marble feature wall behind the TV, with warm light strips either side */}
+      <B p={[0, 1.4, -d / 2 + 0.012]} s={[2.5, 2.8 - 0.14, 0.02]} c="#f1ece4" r={0.15} map={marble()} shadow={false} />
+      {[-1, 1].map((k) => (
+        <mesh key={k} position={[k * 1.27, 1.4, -d / 2 + 0.02]}>
+          <boxGeometry args={[0.03, 2.6, 0.02]} />
+          <meshBasicMaterial color="#ffd39a" toneMapped={false} />
+        </mesh>
+      ))}
       {/* a soundbar and the TV on the wall behind */}
       <B p={[0, 0.62, -0.05]} s={[0.9, 0.08, 0.1]} c="#1b1c1f" />
       <group position={[0, 1.3, -d / 2 + 0.06]}>
@@ -642,12 +713,16 @@ const KINDS = {
   shoe: (it) => <ShoeCabinet id={it.id} />,
   side: () => <SideTable />,
   plant: () => <Plant />,
+  lounge: () => <Lounge />,
+  drum: () => <Drum />,
+  planter: (it) => <Planter small={it.small} />,
   art: (it) => <Art seed={it.seed} w={it.w} />,
 }
 
 /* ---------- the shell: floors, walls, doors, windows ---------- */
 
 function floorLook(room, style) {
+  if (room.id === 'balcony') return { tex: marble(), m: 1.2, r: 0.12 }
   const pick = style === 'classic' ? (room.floor === 'wood' ? 'oak' : 'warmtile') : style
   switch (pick) {
     case 'oak':
@@ -750,14 +825,16 @@ function Shell({ layout, onFloor }) {
       {layout.lintels.map((s, i) => {
         const along = s.z0 === s.z1
         const len = along ? s.x1 - s.x0 : s.z1 - s.z0
-        const h = WALL_H - DOOR_H
+        const y0 = s.y0 || DOOR_H
+        const h = WALL_H - y0
         return (
-          <mesh key={`l${i}`} material={wallFaces(layout, mats, s)} position={[(s.x0 + s.x1) / 2, DOOR_H + h / 2, (s.z0 + s.z1) / 2]} castShadow receiveShadow>
+          <mesh key={`l${i}`} material={wallFaces(layout, mats, s)} position={[(s.x0 + s.x1) / 2, y0 + h / 2, (s.z0 + s.z1) / 2]} castShadow receiveShadow>
             <boxGeometry args={along ? [len, h, WALL_T] : [WALL_T, h, len]} />
           </mesh>
         )
       })}
       {layout.doors.map((d) => {
+        if (d.slide) return <Slider key={d.id} d={d} />
         // local +z of the hinge group points into the room the door swings into
         const rotY = Math.atan2(d.into[0], d.into[1])
         const localX = [d.into[1], -d.into[0]]
@@ -782,6 +859,216 @@ function Shell({ layout, onFloor }) {
       {layout.windows.map((w, i) => (
         <Window key={i} i={i} w={w} night={night} />
       ))}
+      {layout.balcony && <Balcony layout={layout} />}
+      {layout.rooms.map((r) => (r.nook ? null : <Ceiling key={`c${r.id}`} room={r} />))}
+    </group>
+  )
+}
+
+/* sliding glass doors onto the balcony: two fixed panels at the ends, two that slide over them */
+const frameMat = new THREE.MeshStandardMaterial({ color: '#3a3532', roughness: 0.35, metalness: 0.6 })
+function SlidePanel({ x, w, h, z, handlers }) {
+  const f = 0.05
+  return (
+    <group position={[x, 0, z]}>
+      <mesh material={glassMat} position={[0, h / 2, 0]} {...handlers}>
+        <boxGeometry args={[w - f, h - f, 0.008]} />
+      </mesh>
+      <mesh material={frameMat} position={[0, h - f / 2, 0]} {...handlers}>
+        <boxGeometry args={[w, f, 0.04]} />
+      </mesh>
+      <mesh material={frameMat} position={[0, f / 2, 0]} {...handlers}>
+        <boxGeometry args={[w, f, 0.04]} />
+      </mesh>
+      <mesh material={frameMat} position={[-w / 2 + f / 2, h / 2, 0]} {...handlers}>
+        <boxGeometry args={[f, h, 0.04]} />
+      </mesh>
+      <mesh material={frameMat} position={[w / 2 - f / 2, h / 2, 0]} {...handlers}>
+        <boxGeometry args={[f, h, 0.04]} />
+      </mesh>
+    </group>
+  )
+}
+
+function Slider({ d }) {
+  const [a, b] = d.span
+  const q = (b - a) / 4
+  const h = BALCONY_DOOR_H
+  const { isOpen, handlers } = useClickable(d.id, (o) => `${o ? 'Close' : 'Open'} the balcony door`)
+  const l = useRef()
+  const r = useRef()
+  useFrame((_, dt) => {
+    const k = ease(5, dt)
+    if (l.current) l.current.position.x = THREE.MathUtils.lerp(l.current.position.x, isOpen ? a + q * 0.5 + 0.03 : a + q * 1.5, k)
+    if (r.current) r.current.position.x = THREE.MathUtils.lerp(r.current.position.x, isOpen ? b - q * 0.5 - 0.03 : b - q * 1.5, k)
+  })
+  return (
+    <group>
+      <SlidePanel x={a + q / 2} w={q} h={h} z={-0.025} handlers={handlers} />
+      <SlidePanel x={b - q / 2} w={q} h={h} z={-0.025} handlers={handlers} />
+      <group ref={l} position={[a + q * 1.5, 0, 0]}>
+        <SlidePanel x={0} w={q + 0.02} h={h} z={0.025} handlers={handlers} />
+        <B p={[q / 2 - 0.06, 1.05, 0.06]} s={[0.025, 0.3, 0.03]} c="#c9b79c" m={0.8} r={0.3} shadow={false} />
+      </group>
+      <group ref={r} position={[b - q * 1.5, 0, 0]}>
+        <SlidePanel x={0} w={q + 0.02} h={h} z={0.025} handlers={handlers} />
+        <B p={[-q / 2 + 0.06, 1.05, 0.06]} s={[0.025, 0.3, 0.03]} c="#c9b79c" m={0.8} r={0.3} shadow={false} />
+      </group>
+      {/* track and head */}
+      <B p={[(a + b) / 2, 0.01, 0]} s={[b - a, 0.02, WALL_T]} c="#3a3532" m={0.6} r={0.35} shadow={false} />
+      <B p={[(a + b) / 2, h + 0.01, 0]} s={[b - a, 0.03, WALL_T]} c="#3a3532" m={0.6} r={0.35} shadow={false} />
+    </group>
+  )
+}
+
+/* the balcony outside the living room: slab, soffit with downlights, glass railing, stone cladding */
+const railGlass = new THREE.MeshStandardMaterial({ color: '#cfe4ea', transparent: true, opacity: 0.28, roughness: 0.04, metalness: 0.2, depthWrite: false })
+const steel = new THREE.MeshStandardMaterial({ color: '#c9c7c2', roughness: 0.25, metalness: 0.85 })
+function Balcony({ layout }) {
+  const room = layout.rooms.find((r) => r.id === 'balcony')
+  const [x0, z0, x1] = room.rect
+  const [a, b] = layout.balcony.door
+  const W = x1 - x0
+  const D = -z0
+  const railH = 1.08
+  const clad = '#ece6dc'
+  const posts = Math.max(2, Math.round(W / 1.1))
+  return (
+    <group>
+      {/* slab edge and soffit */}
+      <B p={[(x0 + x1) / 2, -0.13, z0 / 2]} s={[W + 0.1, 0.26, D + 0.05]} c="#dcd6cb" shadow={false} />
+      <B p={[(x0 + x1) / 2, WALL_H + 0.13, z0 / 2]} s={[W + 0.1, 0.26, D + 0.05]} c="#f4f1eb" shadow={false} />
+      {/* warm LED strip along the soffit's outer edge */}
+      <mesh position={[(x0 + x1) / 2, WALL_H - 0.005, z0 + 0.06]}>
+        <boxGeometry args={[W, 0.012, 0.03]} />
+        <meshBasicMaterial color="#ffd8a2" toneMapped={false} />
+      </mesh>
+      {/* stone cladding on the outside wall, around the sliding doors */}
+      <B p={[(x0 + a) / 2, WALL_H / 2, -WALL_T / 2 - 0.012]} s={[a - x0, WALL_H, 0.024]} c={clad} r={0.6} shadow={false} />
+      <B p={[(b + x1) / 2, WALL_H / 2, -WALL_T / 2 - 0.012]} s={[x1 - b, WALL_H, 0.024]} c={clad} r={0.6} shadow={false} />
+      <B p={[(a + b) / 2, (BALCONY_DOOR_H + WALL_H) / 2 + 0.02, -WALL_T / 2 - 0.012]} s={[b - a, WALL_H - BALCONY_DOOR_H - 0.04, 0.024]} c={clad} r={0.6} shadow={false} />
+      {/* glass railing: front and both ends */}
+      <mesh material={railGlass} position={[(x0 + x1) / 2, railH / 2, z0 + 0.02]}>
+        <boxGeometry args={[W, railH - 0.06, 0.012]} />
+      </mesh>
+      {[x0 + 0.02, x1 - 0.02].map((x, i) => (
+        <mesh key={i} material={railGlass} position={[x, railH / 2, z0 / 2]}>
+          <boxGeometry args={[0.012, railH - 0.06, D]} />
+        </mesh>
+      ))}
+      <mesh material={steel} position={[(x0 + x1) / 2, railH, z0 + 0.02]}>
+        <boxGeometry args={[W + 0.04, 0.05, 0.06]} />
+      </mesh>
+      {[x0 + 0.02, x1 - 0.02].map((x, i) => (
+        <mesh key={`t${i}`} material={steel} position={[x, railH, z0 / 2]}>
+          <boxGeometry args={[0.06, 0.05, D]} />
+        </mesh>
+      ))}
+      {Array.from({ length: posts + 1 }, (_, i) => (
+        <mesh key={`p${i}`} material={steel} position={[x0 + 0.02 + (i * (W - 0.04)) / posts, railH / 2, z0 + 0.02]}>
+          <boxGeometry args={[0.04, railH, 0.05]} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+/* a false-ceiling border with a warm cove strip and downlights, lit when the room's light is on */
+const coveOn = new THREE.MeshBasicMaterial({ color: '#ffd9a6', toneMapped: false })
+const coveOff = new THREE.MeshStandardMaterial({ color: '#d9d4cb', roughness: 0.8 })
+const bandMat = new THREE.MeshStandardMaterial({ color: '#fbfaf7', roughness: 0.95 })
+function Ceiling({ room }) {
+  const { lights } = useInterior()
+  const on = lights[room.id] !== false
+  const glow = on ? coveOn : coveOff
+  const [x0, z0, x1, z1] = room.rect
+  const t = WALL_T / 2
+  const ax0 = x0 + t
+  const ax1 = x1 - t
+  const az0 = z0 + t
+  const az1 = z1 - t
+  const w = ax1 - ax0
+  const d = az1 - az0
+  const balcony = room.id === 'balcony'
+  const band = balcony || room.id === 'hall' ? 0 : Math.min(0.45, Math.min(w, d) * 0.16)
+  const y = WALL_H - 0.14
+  const spots = useMemo(() => {
+    const out = []
+    if (band) {
+      const off = band / 2
+      const nx = Math.max(2, Math.round(w / 1.2))
+      const nz = Math.max(2, Math.round(d / 1.2))
+      for (let i = 0; i < nx; i++) {
+        const x = ax0 + off + ((i + 0.5) * (w - 2 * off)) / nx
+        out.push([x, az0 + off], [x, az1 - off])
+      }
+      for (let i = 0; i < nz; i++) {
+        const z = az0 + off + ((i + 0.5) * (d - 2 * off)) / nz
+        out.push([ax0 + off, z], [ax1 - off, z])
+      }
+    } else {
+      const n = Math.max(2, Math.round(Math.max(w, d) / 1.3))
+      for (let i = 0; i < n; i++) {
+        const f = (i + 0.5) / n
+        out.push(w > d ? [ax0 + f * w, (az0 + az1) / 2 + (balcony ? -0.25 : 0)] : [(ax0 + ax1) / 2, az0 + f * d])
+      }
+    }
+    return out
+  }, [band, w, d, ax0, ax1, az0, az1, balcony])
+  const sy = band ? y - 0.002 : WALL_H - 0.003
+  return (
+    <group>
+      {band > 0 && (
+        <>
+          <mesh material={bandMat} position={[(ax0 + ax1) / 2, y + 0.07, az0 + band / 2]}>
+            <boxGeometry args={[w, 0.14, band]} />
+          </mesh>
+          <mesh material={bandMat} position={[(ax0 + ax1) / 2, y + 0.07, az1 - band / 2]}>
+            <boxGeometry args={[w, 0.14, band]} />
+          </mesh>
+          <mesh material={bandMat} position={[ax0 + band / 2, y + 0.07, (az0 + az1) / 2]}>
+            <boxGeometry args={[band, 0.14, d - 2 * band]} />
+          </mesh>
+          <mesh material={bandMat} position={[ax1 - band / 2, y + 0.07, (az0 + az1) / 2]}>
+            <boxGeometry args={[band, 0.14, d - 2 * band]} />
+          </mesh>
+          {/* the cove: a glowing line round the inner edge of the border */}
+          <mesh material={glow} position={[(ax0 + ax1) / 2, WALL_H - 0.012, az0 + band + 0.01]}>
+            <boxGeometry args={[w - 2 * band, 0.02, 0.02]} />
+          </mesh>
+          <mesh material={glow} position={[(ax0 + ax1) / 2, WALL_H - 0.012, az1 - band - 0.01]}>
+            <boxGeometry args={[w - 2 * band, 0.02, 0.02]} />
+          </mesh>
+          <mesh material={glow} position={[ax0 + band + 0.01, WALL_H - 0.012, (az0 + az1) / 2]}>
+            <boxGeometry args={[0.02, 0.02, d - 2 * band]} />
+          </mesh>
+          <mesh material={glow} position={[ax1 - band - 0.01, WALL_H - 0.012, (az0 + az1) / 2]}>
+            <boxGeometry args={[0.02, 0.02, d - 2 * band]} />
+          </mesh>
+        </>
+      )}
+      {spots.map(([x, z], i) => (
+        <mesh key={i} material={glow} position={[x, sy, z]} rotation-x={Math.PI / 2}>
+          <circleGeometry args={[0.045, 16]} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+/* the city all round, far away: what you see from the balcony */
+function Backdrop({ layout, night }) {
+  const map = panorama(night)
+  return (
+    <group position={[layout.W / 2, 1.6, layout.D / 2]}>
+      <mesh>
+        <cylinderGeometry args={[40, 40, 60, 48, 1, true]} />
+        <meshBasicMaterial map={map} side={THREE.BackSide} toneMapped={false} fog={false} />
+      </mesh>
+      <mesh position={[0, -29.9, 0]} rotation-x={-Math.PI / 2}>
+        <circleGeometry args={[40, 48]} />
+        <meshBasicMaterial color={night ? '#0d1022' : '#5f7d5a'} />
+      </mesh>
     </group>
   )
 }
@@ -982,21 +1269,21 @@ function RoomLights({ layout, cur }) {
         }
       }
     })
-    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(hemi.current.intensity, night ? 0.03 : 0.75, k)
-    if (amb.current) amb.current.intensity = THREE.MathUtils.lerp(amb.current.intensity, night ? 0.015 : 0.18, k)
-    scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity ?? 1, night ? 0.04 : 0.55, k)
+    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(hemi.current.intensity, night ? 0.1 : 0.75, k)
+    if (amb.current) amb.current.intensity = THREE.MathUtils.lerp(amb.current.intensity, night ? 0.05 : 0.18, k)
+    scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity ?? 1, night ? 0.16 : 0.55, k)
   })
 
   return (
     <group>
-      <hemisphereLight ref={hemi} args={['#fff7ec', '#b8a690', 0.75]} />
+      <hemisphereLight ref={hemi} color={night ? '#8e9cf0' : '#fff7ec'} groundColor={night ? '#6b5a48' : '#b8a690'} intensity={0.75} />
       <ambientLight ref={amb} intensity={0.18} />
       <pointLight
         ref={shadow}
         castShadow
         intensity={0}
         decay={1.6}
-        color="#fff1dc"
+        color="#ffe2bd"
         shadow-mapSize={[512, 512]}
         shadow-bias={-0.002}
         shadow-normalBias={0.03}
@@ -1004,7 +1291,7 @@ function RoomLights({ layout, cur }) {
         shadow-camera-far={12}
       />
       {[0, 1].map((i) => (
-        <pointLight key={i} ref={(l) => (pool.current[i] = l)} intensity={0} decay={1.6} distance={7} color="#fff1dc" />
+        <pointLight key={i} ref={(l) => (pool.current[i] = l)} intensity={0} decay={1.6} distance={7} color="#ffe2bd" />
       ))}
       {rooms.map((r) => {
         const [x0, z0, x1, z1] = r.rect
@@ -1064,6 +1351,7 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
     [layout]
   )
   const P = nav.current
+  const minZ = useMemo(() => Math.min(0, ...layout.rooms.map((r) => r.rect[1])), [layout])
   const lastRoom = useRef(null)
   const bob = useRef(0)
 
@@ -1096,7 +1384,7 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
       }
     }
     P.x = Math.max(RADIUS, Math.min(layout.W - RADIUS, P.x))
-    P.z = Math.max(RADIUS, Math.min(layout.D - RADIUS, P.z))
+    P.z = Math.max(minZ + RADIUS, Math.min(layout.D - RADIUS, P.z))
   }
 
   useFrame((_, rawDt) => {
@@ -1174,7 +1462,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   const [help, setHelp] = useState(true)
   const [finish, setFinish] = useState(DEFAULT_FINISH)
   const [lights, setLights] = useState({})
-  const [night, setNight] = useState(false)
+  const [night, setNight] = useState(true)
   const [panel, setPanel] = useState(null) // 'paint' | 'lights' | null
   const [hd, setHd] = useState(false) // soft contact shadows (ambient occlusion); off by default for speed
   const [dpr, setDpr] = useState(1)
@@ -1334,6 +1622,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
   const cur = layout.rooms.find((r) => r.id === room)
   const hoverText = hover ? hover.label(hover.state ? lights[hover.state] !== false : !!open[hover.id]) : null
   const paintRoom = cur ? (cur.nook ? layout.rooms.find((r) => r.id === 'living') : cur) : layout.rooms.find((r) => r.id === 'living')
+  const mapTop = Math.min(0, ...layout.rooms.map((r) => r.rect[1]))
   const places = [...layout.rooms.filter((r) => r.id === 'living'), ...layout.rooms.filter((r) => r.id !== 'hall' && r.id !== 'living')]
 
   return (
@@ -1367,7 +1656,8 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
           gl={{ antialias: true, powerPreference: 'high-performance' }}
           onPointerMissed={() => setHover(null)}
         >
-          <color attach="background" args={[night ? '#0b1224' : '#cfe2ee']} />
+          <color attach="background" args={[night ? '#1b2f7a' : '#5d9fdc']} />
+          <Backdrop layout={layout} night={night} />
           {/* soft studio reflections for marble, steel and glossy cabinets */}
           <Environment resolution={64} frames={1}>
             <Lightformer form="rect" intensity={2} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[8, 8, 1]} />
@@ -1422,7 +1712,7 @@ export default function Interior({ type, title, subtitle, onClose, theme }) {
         )}
 
         {/* mini plan: tap a room to walk there */}
-        <svg className="viz__map" onPointerDown={(e) => e.stopPropagation()} viewBox={`-0.3 -0.3 ${layout.W + 0.6} ${layout.D + 0.6}`} aria-hidden="true">
+        <svg className="viz__map" onPointerDown={(e) => e.stopPropagation()} viewBox={`-0.3 ${mapTop - 0.3} ${layout.W + 0.6} ${layout.D - mapTop + 0.6}`} aria-hidden="true">
           {layout.rooms.map((r) => {
             const [x0, z0, x1, z1] = r.rect
             if (r.nook) return null
@@ -1597,7 +1887,7 @@ function LightsPanel({ rooms, lights, setLights, toggleLight, night, setNight, c
         </label>
         <label className="seg__opt">
           <input type="radio" name="tod" checked={night} onChange={() => setNight(true)} />
-          <span>☾ Night</span>
+          <span>☾ Evening</span>
         </label>
       </div>
       <ul className="switches">
