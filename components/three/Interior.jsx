@@ -10,6 +10,7 @@ import { BALCONY_DOOR_H, DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoom
 import LiveCity from './LiveCity'
 import { fabric, grain, marble, painting, panorama, plaster, tiled, tiles, view, woodFloor } from './textures'
 import { prefersReducedMotion } from '@/lib/store'
+import useSteady from '@/lib/useSteady'
 
 /*
   Visualize V2: a first-person walk through one flat.
@@ -1522,7 +1523,7 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
 export default function Interior({ type, title, subtitle, onClose, theme, floor = 8 }) {
   const layout = useMemo(() => layoutFor(type), [type])
   const [open, setOpen] = useState({})
-  const [hover, setHover] = useState(null)
+  const [hover, setHover] = useSteady(null)
   const [room, setRoom] = useState(null)
   const [help, setHelp] = useState(true)
   const [finish, setFinish] = useState(DEFAULT_FINISH)

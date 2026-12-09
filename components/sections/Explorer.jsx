@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import useSteady from '@/lib/useSteady'
 import { AnimatePresence, motion } from 'motion/react'
 import { PROJECT, TYPES, UNITS, allHomes, crore } from '@/lib/content'
 import SceneBoundary from './SceneBoundary'
@@ -21,7 +22,7 @@ export default function Explorer({ theme, mounted }) {
   const [bhk, setBhk] = useState('all')
   const [onlyFree, setOnlyFree] = useState(false)
   const [budget, setBudget] = useState(MAX)
-  const [hovered, setHovered] = useState(null)
+  const [hovered, setHovered] = useSteady(null)
   const [floor, setFloor] = useState(null)
   const [homeId, setHomeId] = useState(null)
   const [running, setRunning] = useState(true)
