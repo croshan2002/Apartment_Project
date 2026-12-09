@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
-import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
+import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
 import { BALCONY_DOOR_H, DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
@@ -412,14 +412,14 @@ function Drum() {
       </mesh>
       <mesh position={[0, 0.56, 0]}>
         <cylinderGeometry args={[0.04, 0.04, 0.1, 16]} />
-        <meshStandardMaterial color="#d8a85a" transparent opacity={0.6} emissive="#ffb54d" emissiveIntensity={1.5} />
+        <meshStandardMaterial color="#d8a85a" transparent opacity={0.6} emissive="#ffb54d" emissiveIntensity={2.2} />
       </mesh>
       <mesh ref={flame} position={[0, 0.63, 0]}>
         <sphereGeometry args={[0.012, 8, 6]} />
-        <meshBasicMaterial color="#ffd27a" toneMapped={false} />
+        <meshBasicMaterial color={[4, 2.6, 0.9]} toneMapped={false} />
         <mesh position={[0, 0.018, 0]} scale={[0.6, 1.8, 0.6]}>
           <sphereGeometry args={[0.012, 8, 6]} />
-          <meshBasicMaterial color="#fff3c8" toneMapped={false} />
+          <meshBasicMaterial color={[5, 4.6, 3.4]} toneMapped={false} />
         </mesh>
       </mesh>
       <pointLight ref={lamp} position={[0, 0.7, 0]} intensity={0.5} distance={1.6} color="#ffb060" />
@@ -985,7 +985,7 @@ function Balcony({ layout }) {
       {/* warm LED strip along the soffit's outer edge */}
       <mesh position={[(x0 + x1) / 2, WALL_H - 0.005, z0 + 0.06]}>
         <boxGeometry args={[W, 0.012, 0.03]} />
-        <meshBasicMaterial color="#ffd8a2" toneMapped={false} />
+        <meshBasicMaterial color={[2.6, 2.1, 1.4]} toneMapped={false} />
       </mesh>
       {/* stone cladding on the outside wall, around the sliding doors */}
       <B p={[(x0 + a) / 2, WALL_H / 2, -WALL_T / 2 - 0.012]} s={[a - x0, WALL_H, 0.024]} c={clad} r={0.6} shadow={false} />
@@ -1018,7 +1018,7 @@ function Balcony({ layout }) {
 }
 
 /* a false-ceiling border with a warm cove strip and downlights, lit when the room's light is on */
-const coveOn = new THREE.MeshBasicMaterial({ color: '#ffd9a6', toneMapped: false })
+const coveOn = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffd9a6').multiplyScalar(2.4), toneMapped: false })
 const coveOff = new THREE.MeshStandardMaterial({ color: '#d9d4cb', roughness: 0.8 })
 const bandMat = new THREE.MeshStandardMaterial({ color: '#fbfaf7', roughness: 0.95 })
 function Ceiling({ room }) {
@@ -1273,7 +1273,7 @@ function RoomLights({ layout, cur }) {
     const k = ease(6, dt)
     rooms.forEach((r) => {
       const m = fix.current[r.id]
-      if (m) m.emissiveIntensity = THREE.MathUtils.lerp(m.emissiveIntensity, lights[r.id] !== false ? 2.2 : 0.02, k)
+      if (m) m.emissiveIntensity = THREE.MathUtils.lerp(m.emissiveIntensity, lights[r.id] !== false ? 1.25 : 0.02, k)
     })
     const here = rooms.find((r) => r.id === curId)
     if (here && shadow.current) {
@@ -1356,7 +1356,7 @@ function LampFixture({ room, on, toggle, matRef }) {
       </mesh>
       <mesh position={[0, -0.051, 0]} rotation-x={Math.PI / 2} {...handlers}>
         <circleGeometry args={[0.17, 32]} />
-        <meshStandardMaterial ref={matRef} color="#ffffff" emissive="#fff1d6" emissiveIntensity={2.2} side={THREE.DoubleSide} />
+        <meshStandardMaterial ref={matRef} color="#ffffff" emissive="#fff1d6" emissiveIntensity={1.25} side={THREE.DoubleSide} />
       </mesh>
     </group>
   )
@@ -1532,6 +1532,7 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
   const [hd, setHd] = useState(false) // soft contact shadows (ambient occlusion); off by default for speed
   const [dpr, setDpr] = useState(1)
   const declined = useRef(false)
+  const [fx, setFx] = useState(true) // bloom; dropped on slow devices
   const shadowUntil = useRef(0)
   const input = useRef({})
   const nav = useRef(null)
@@ -1750,14 +1751,17 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
             flipflops={3}
             onIncline={() => !declined.current && setDpr(Math.min(1.5, window.devicePixelRatio || 1))}
             onDecline={() => {
+              if (declined.current) setFx(false)
               declined.current = true
               setDpr(1)
               setHd(false)
             }}
           />
-          {hd && (
-            <EffectComposer multisampling={0} enableNormalPass={false}>
-              <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={2.5} quality="performance" />
+          {(hd || fx) && (
+            <EffectComposer multisampling={hd ? 0 : 4} enableNormalPass={false}>
+              {hd ? <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={2.5} quality="performance" /> : null}
+              {/* glow round every bright light: lamps, coves, windows, headlights, like a camera sees them */}
+              {fx ? <Bloom mipmapBlur luminanceThreshold={1} luminanceSmoothing={0.25} intensity={night ? 0.85 : 0.25} radius={0.7} /> : null}
               <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
             </EffectComposer>
           )}

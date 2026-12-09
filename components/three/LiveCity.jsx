@@ -161,8 +161,16 @@ function makeBlocks(eye) {
       const w = 9 + r() * 12
       const dd = 9 + r() * 12
       const far = Math.min(1, Math.max(0, (d - 70) / 120))
-      const h = d < 90 ? 5 + r() * eye * 0.45 : 8 + Math.pow(r(), 1.8) * (16 + far * 48)
-      out.push({ x: p.x, z: p.y, w, d: dd, h, off: Math.floor(r() * 8) / 8, tone: r() })
+      const h = d < 100 ? 5 + r() * eye * 0.32 : 8 + Math.pow(r(), 2.3) * (12 + far * 52)
+      const off = Math.floor(r() * 8) / 8
+      const tone = r()
+      const shops = d < 150 && r() < 0.65
+      // tall ones often step back near the top, like real towers, and wear a lit crown
+      if (h > 26 && r() < 0.5) {
+        out.push({ x: p.x, z: p.y, w, d: dd, h, off, tone, shops })
+        const top = h + 6 + r() * 12
+        out.push({ x: p.x, z: p.y, w: w * 0.7, d: dd * 0.7, y0: h, h: top, off, tone, crown: r() < 0.7 })
+      } else out.push({ x: p.x, z: p.y, w, d: dd, h, off, tone, shops, crown: h > 30 && r() < 0.6 })
     }
   return out
 }
@@ -175,6 +183,8 @@ function blockGeometry(blocks) {
   const uv = []
   const col = []
   const roofPos = []
+  const trimPos = []
+  const trimCol = []
   const c = Math.cos(ANG)
   const s = Math.sin(ANG)
   const rot = (x, z, bx, bz) => [bx + x * c - z * s, bx + 0, bz + x * s + z * c]
@@ -201,15 +211,35 @@ function blockGeometry(blocks) {
       const nz = -(x1 - x0) / len
       const u0 = b.off + i * 0.37
       const u1 = u0 + len / 13
+      const y0 = b.y0 || 0
+      const va = y0 / 22
       const v1 = b.h / 22
       const quad = [
-        [x0, 0, z0, u0, 0],
+        [x0, y0, z0, u0, va],
         [x1, b.h, z1, u1, v1],
-        [x1, 0, z1, u1, 0],
-        [x0, 0, z0, u0, 0],
+        [x1, y0, z1, u1, va],
+        [x0, y0, z0, u0, va],
         [x0, b.h, z0, u0, v1],
         [x1, b.h, z1, u1, v1],
       ]
+      // bands of light: shopfronts along the street, and a glowing crown at the top
+      const band = (ya, yb, rgb) => {
+        const ox = nx * 0.08
+        const oz = nz * 0.08
+        for (const [x, y, z] of [
+          [x0, ya, z0],
+          [x1, yb, z1],
+          [x1, ya, z1],
+          [x0, ya, z0],
+          [x0, yb, z0],
+          [x1, yb, z1],
+        ]) {
+          trimPos.push(x + ox, y, z + oz)
+          trimCol.push(...rgb)
+        }
+      }
+      if (b.shops) band(0.6, 3.4, b.tone < 0.5 ? [1.25, 0.85, 0.45] : [0.8, 0.9, 1.05])
+      if (b.crown) band(b.h - 1.1, b.h - 0.5, b.tone < 0.4 ? [1.5, 2.2, 3] : [3, 2.5, 1.8])
       for (const [x, y, z, u, v] of quad) {
         pos.push(x, y, z)
         nor.push(nx, 0, nz)
@@ -225,10 +255,13 @@ function blockGeometry(blocks) {
   walls.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
   walls.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   walls.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  const trim = new THREE.BufferGeometry()
+  trim.setAttribute('position', new THREE.Float32BufferAttribute(trimPos, 3))
+  trim.setAttribute('color', new THREE.Float32BufferAttribute(trimCol, 3))
   const roofs = new THREE.BufferGeometry()
   roofs.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3))
   roofs.computeVertexNormals()
-  return { walls, roofs }
+  return { walls, roofs, trim }
 }
 
 const CAR_COLOURS = ['#eeeeee', '#1c1c1e', '#8a8f96', '#7a1f1f', '#2c3e66', '#c9c3b5', '#3b3b3b', '#d6d6d2', '#5a1515']
@@ -270,6 +303,8 @@ function Traffic({ night }) {
   const cabin = useRef()
   const heads = useRef()
   const tails = useRef()
+  const lampF = useRef()
+  const lampR = useRef()
   const glowGeo = useMemo(() => new THREE.PlaneGeometry(1.9, 1).rotateX(-Math.PI / 2), [])
   const dummy = useMemo(() => new THREE.Object3D(), [])
   const p = useMemo(() => new THREE.Vector2(), [])
@@ -312,6 +347,13 @@ function Traffic({ night }) {
         dummy.position.set(p.x - fx * 5.5, 0.4, p.y - fz * 5.5)
         dummy.updateMatrix()
         tails.current.setMatrixAt(i, dummy.matrix)
+        dummy.scale.set(k, k, k)
+        dummy.position.set(p.x + fx * (car.len / 2 + 0.02), 0.75, p.y + fz * (car.len / 2 + 0.02))
+        dummy.updateMatrix()
+        lampF.current.setMatrixAt(i, dummy.matrix)
+        dummy.position.set(p.x - fx * (car.len / 2 + 0.02), 0.85, p.y - fz * (car.len / 2 + 0.02))
+        dummy.updateMatrix()
+        lampR.current.setMatrixAt(i, dummy.matrix)
       }
     })
     body.current.instanceMatrix.needsUpdate = true
@@ -319,6 +361,8 @@ function Traffic({ night }) {
     if (night) {
       heads.current.instanceMatrix.needsUpdate = true
       tails.current.instanceMatrix.needsUpdate = true
+      lampF.current.instanceMatrix.needsUpdate = true
+      lampR.current.instanceMatrix.needsUpdate = true
     }
   })
   return (
@@ -334,10 +378,18 @@ function Traffic({ night }) {
       {night && (
         <>
           <instancedMesh ref={heads} args={[glowGeo, null, cars.length]} frustumCulled={false}>
-            <meshBasicMaterial map={glow()} color="#fff8ea" transparent opacity={1} blending={THREE.AdditiveBlending} depthWrite={false} fog={false} toneMapped={false} />
+            <meshBasicMaterial map={glow()} color="#fff8ea" transparent opacity={0.55} blending={THREE.AdditiveBlending} depthWrite={false} fog={false} toneMapped={false} />
           </instancedMesh>
           <instancedMesh ref={tails} args={[glowGeo, null, cars.length]} frustumCulled={false}>
-            <meshBasicMaterial map={glow()} color="#ff2a18" transparent opacity={0.95} blending={THREE.AdditiveBlending} depthWrite={false} fog={false} toneMapped={false} />
+            <meshBasicMaterial map={glow()} color="#ff2a18" transparent opacity={0.6} blending={THREE.AdditiveBlending} depthWrite={false} fog={false} toneMapped={false} />
+          </instancedMesh>
+          <instancedMesh ref={lampF} args={[null, null, cars.length]} frustumCulled={false}>
+            <boxGeometry args={[1.5, 0.16, 0.06]} />
+            <meshBasicMaterial color={[5, 4.6, 3.8]} toneMapped={false} fog={false} />
+          </instancedMesh>
+          <instancedMesh ref={lampR} args={[null, null, cars.length]} frustumCulled={false}>
+            <boxGeometry args={[1.6, 0.14, 0.06]} />
+            <meshBasicMaterial color={[4, 0.25, 0.12]} toneMapped={false} fog={false} />
           </instancedMesh>
         </>
       )}
@@ -422,7 +474,7 @@ function Metro({ night }) {
             {/* lit windows down both sides */}
             <mesh position={[0, 2.3, 0]}>
               <boxGeometry args={[3.06, 1.1, CAR_LEN - 1.5]} />
-              <meshStandardMaterial color="#29343f" emissive={night ? '#e6f6ff' : '#000000'} emissiveIntensity={night ? 1.4 : 0} roughness={0.1} />
+              <meshStandardMaterial color="#29343f" emissive={night ? '#e6f6ff' : '#000000'} emissiveIntensity={night ? 2.4 : 0} roughness={0.1} />
             </mesh>
             <mesh position={[0, 0.85, 0]}>
               <boxGeometry args={[3.04, 0.25, CAR_LEN]} />
@@ -474,7 +526,7 @@ function Lamps({ night }) {
     <group>
       <instancedMesh ref={(m) => ((heads.current = m), set(m, 8))} args={[null, null, spots.length]} frustumCulled={false}>
         <sphereGeometry args={[0.45, 8, 6]} />
-        <meshBasicMaterial color="#ffd9a0" toneMapped={false} fog={false} />
+        <meshBasicMaterial color={[4, 3, 1.8]} toneMapped={false} fog={false} />
       </instancedMesh>
       <instancedMesh ref={(m) => ((pools.current = m), set(m, 0.3))} args={[poolGeo, null, spots.length]} frustumCulled={false}>
         <meshBasicMaterial map={glow()} color="#ffb766" transparent opacity={0.55} blending={THREE.AdditiveBlending} depthWrite={false} fog={false} toneMapped={false} />
@@ -535,7 +587,7 @@ function Trees({ blocks, night }) {
 
 /* rooftop aviation lights on the tall blocks, slowly pulsing red */
 function Beacons({ blocks }) {
-  const tall = useMemo(() => blocks.filter((b) => !b.park && b.h > 38), [blocks])
+  const tall = useMemo(() => blocks.filter((b, i) => !b.park && b.h > 38 && !(blocks[i + 1] && blocks[i + 1].y0 === b.h)), [blocks])
   const mat = useRef()
   useFrame(({ clock }) => {
     if (mat.current) mat.current.opacity = 0.35 + 0.65 * Math.max(0, Math.sin(clock.elapsedTime * 2.4))
@@ -555,7 +607,7 @@ function Beacons({ blocks }) {
   return (
     <instancedMesh ref={set} args={[null, null, tall.length]} frustumCulled={false}>
       <sphereGeometry args={[0.7, 8, 6]} />
-      <meshBasicMaterial ref={mat} color="#ff3b30" transparent toneMapped={false} fog={false} />
+      <meshBasicMaterial ref={mat} color={[4, 0.4, 0.3]} transparent toneMapped={false} fog={false} />
     </instancedMesh>
   )
 }
@@ -598,7 +650,7 @@ function Neighbour({ eye, night, mats }) {
       {night && (
         <instancedMesh ref={(m) => set(m, -0.32, 'led')} args={[null, null, floors]}>
           <boxGeometry args={[S + 2.6, 0.06, S + 2.6]} />
-          <meshBasicMaterial color="#ffcf8a" toneMapped={false} />
+          <meshBasicMaterial color={[2.6, 1.9, 1.1]} toneMapped={false} />
         </instancedMesh>
       )}
     </group>
@@ -627,7 +679,7 @@ function Plane({ night, eye }) {
       </mesh>
       <mesh ref={strobe} position={[3, 0, 0]}>
         <sphereGeometry args={[1.6, 6, 4]} />
-        <meshBasicMaterial color="#ffffff" toneMapped={false} fog={false} />
+        <meshBasicMaterial color={[6, 6, 6]} toneMapped={false} fog={false} />
       </mesh>
     </group>
   )
@@ -706,7 +758,7 @@ export default function LiveCity({ night, floor = 8 }) {
         // at dusk the facades keep a little of the sky's blue, and the lit windows glow
         emissiveMap: night ? map : em,
         emissive: new THREE.Color(night ? '#ffffff' : '#000000'),
-        emissiveIntensity: night ? 0.95 : 0,
+        emissiveIntensity: night ? 1.35 : 0,
         roughness: 0.45,
         metalness: night ? 0.1 : 0.3,
       }),
@@ -760,6 +812,11 @@ export default function LiveCity({ night, floor = 8 }) {
       ))}
       <mesh geometry={geo.walls} material={mats.walls} />
       <mesh geometry={geo.roofs} material={mats.roofs} />
+      {night && (
+        <mesh geometry={geo.trim}>
+          <meshBasicMaterial vertexColors toneMapped={false} />
+        </mesh>
+      )}
       <Traffic night={night} />
       <Metro night={night} />
       <Lamps night={night} />
