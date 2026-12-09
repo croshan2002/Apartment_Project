@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
-import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
+import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
 import { BALCONY_DOOR_H, DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoomAt, roomAt, route } from '@/lib/interiors'
@@ -1550,7 +1550,6 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
   const [hd, setHd] = useState(false) // soft contact shadows (ambient occlusion); off by default for speed
   const [dpr, setDpr] = useState(1)
   const declined = useRef(false)
-  const [fx, setFx] = useState(true) // bloom; dropped on slow devices
   const shadowUntil = useRef(0)
   const input = useRef({})
   const nav = useRef(null)
@@ -1773,17 +1772,16 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
             flipflops={3}
             onIncline={() => !declined.current && setDpr(Math.min(1.5, window.devicePixelRatio || 1))}
             onDecline={() => {
-              if (declined.current) setFx(false)
               declined.current = true
               setDpr(1)
               setHd(false)
             }}
           />
-          {(hd || fx) && (
-            <EffectComposer multisampling={hd ? 0 : 4} enableNormalPass={false}>
-              {hd ? <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={2.5} quality="performance" /> : null}
-              {/* glow round every bright light: lamps, coves, windows, headlights, like a camera sees them */}
-              {fx ? <Bloom mipmapBlur luminanceThreshold={1.15} luminanceSmoothing={0.35} intensity={night ? 0.45 : 0.15} radius={0.55} /> : null}
+          {/* no bloom: on real graphics cards the thin bright cove lines made the glow shimmer
+              like a flickering tube light whenever the view moved */}
+          {hd && (
+            <EffectComposer multisampling={0} enableNormalPass={false}>
+              <N8AO halfRes aoRadius={0.45} distanceFalloff={0.6} intensity={2.5} quality="performance" />
               <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
             </EffectComposer>
           )}
