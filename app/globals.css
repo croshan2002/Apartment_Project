@@ -38,10 +38,10 @@ html[data-theme='dark'] {
   --available: #3fbf84;
   --hold: #f0b24a;
   --sold: #3b4049;
-  --sky-top: #060a1a;
-  --sky-mid: #111a44;
-  --sky-low: #2a2556;
-  --sky-bottom: #3d2b55;
+  --sky-top: #050918;
+  --sky-mid: #0e1a4a;
+  --sky-low: #1f2c6e;
+  --sky-bottom: #3a2f6a;
   color-scheme: dark;
 }
 
@@ -1319,4 +1319,19 @@ html[data-theme='dark'] .theme-toggle .moon {
   *::after {
     transition-duration: 0.01ms !important;
   }
+}
+
+/* a few stars over the tower at night */
+html[data-theme='dark'] .tower__stage {
+  background:
+    radial-gradient(1.5px 1.5px at 12% 8%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 27% 18%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1.5px 1.5px at 44% 6%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1px 1px at 63% 14%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1.5px 1.5px at 78% 9%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 90% 22%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 8% 30%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 55% 28%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(60% 40% at 50% 100%, rgba(120, 90, 200, 0.35), transparent),
+    linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 45%, var(--sky-low) 72%, var(--sky-bottom) 100%);
 }

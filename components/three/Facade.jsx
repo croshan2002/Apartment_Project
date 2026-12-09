@@ -157,8 +157,8 @@ export function useFacadeMaterials(theme) {
   return useMemo(() => {
     const dark = theme === 'dark'
     return {
-      stone: new THREE.MeshStandardMaterial({ color: dark ? '#a89c8c' : '#d6c8b2', roughness: 0.7 }),
-      white: new THREE.MeshStandardMaterial({ color: dark ? '#b9b5ae' : '#eeebe4', roughness: 0.6 }),
+      stone: new THREE.MeshStandardMaterial({ color: dark ? '#d2c4ae' : '#d6c8b2', roughness: 0.7 }),
+      white: new THREE.MeshStandardMaterial({ color: dark ? '#dcd7cf' : '#eeebe4', roughness: 0.6 }),
       dark: new THREE.MeshStandardMaterial({ color: '#2a2725', roughness: 0.4, metalness: 0.6 }),
       rail: new THREE.MeshStandardMaterial({ color: '#cfe6ee', transparent: true, opacity: 0.35, roughness: 0.05, depthWrite: false }),
       led: new THREE.MeshBasicMaterial({ color: '#ffd8a0', toneMapped: false }),

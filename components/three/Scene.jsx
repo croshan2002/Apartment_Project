@@ -15,7 +15,7 @@ const BASE = 0.7 // podium height
 export const floorY = (f) => BASE + (f - 1) * FH
 const COLORS = {
   light: { available: '#2e9e6a', hold: '#e0a43a', sold: '#c9ccd1', off: '#e6e7ea', slab: '#f4f4f2', core: '#a7abb2', wall: '#1b1d22' },
-  dark: { available: '#3fbf84', hold: '#f0b24a', sold: '#3b4049', off: '#25282e', slab: '#2b2f36', core: '#4a4f58', wall: '#e8eaee' },
+  dark: { available: '#3fbf84', hold: '#f0b24a', sold: '#3b4049', off: '#25282e', slab: '#5a5f6a', core: '#4a4f58', wall: '#e8eaee' },
 }
 // the warm glow of each flat's windows varies a little, like real lamps
 const WARM = ['#ffae52', '#ffbf6a', '#ffa448', '#ffd08a', '#ffb860']
@@ -448,13 +448,13 @@ function City({ theme }) {
       roofs.push(boxGeo(x - w / 2 - 0.02, x + w / 2 + 0.02, h, h + 0.06, z - d / 2 - 0.02, z + d / 2 + 0.02))
       if (h > cap * 0.8 && h > 2) reds.push([x, h + 0.1, z])
     }
-    return { body: merge(body, 0.9), roofs: merge(roofs), reds }
+    return { body: merge(body, 1.3), roofs: merge(roofs), reds }
   }, [])
   const mats = useMemo(() => {
     const map = cityWindows()
     const em = cityGlow()
     return {
-      body: new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: '#ffffff', emissiveIntensity: theme === 'dark' ? 1.1 : 0.85, roughness: 0.35, metalness: 0.3 }),
+      body: new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: '#ffffff', emissiveIntensity: theme === 'dark' ? 0.75 : 0.85, roughness: 0.35, metalness: 0.3 }),
       roof: new THREE.MeshStandardMaterial({ color: '#1c2236', roughness: 0.8 }),
     }
   }, [theme])
@@ -500,7 +500,7 @@ function Podium({ theme, open, fmats }) {
       {/* forecourt paving, driveway and fountain */}
       <mesh rotation-x={-Math.PI / 2} position={[0.4, -0.006, 2.6]} receiveShadow>
         <planeGeometry args={[11, 4.2]} />
-        <meshStandardMaterial color={night ? '#3a3633' : '#b9aa98'} roughness={0.35} metalness={0.1} />
+        <meshStandardMaterial color={night ? '#5a5048' : '#b9aa98'} roughness={0.35} metalness={0.1} />
       </mesh>
       <Fountain at={[0.6, 3.3]} />
       <Glows spots={[[0.6, 3.3]]} size={2.2} opacity={0.5} />
@@ -590,7 +590,7 @@ function Podium({ theme, open, fmats }) {
       {/* ground: dusk-lit lawns round the plot */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
         <circleGeometry args={[15, 64]} />
-        <meshStandardMaterial color={night ? '#141a1c' : '#2e3b33'} roughness={1} alphaMap={fade} transparent depthWrite={false} />
+        <meshStandardMaterial color={night ? '#1a2328' : '#2e3b33'} roughness={1} alphaMap={fade} transparent depthWrite={false} />
       </mesh>
       <City theme={theme} />
     </group>
@@ -613,9 +613,13 @@ export default function Scene({ theme, homesByFloor, matches, hovered, setHovere
       frameloop={running ? 'always' : 'never'}
       onPointerMissed={() => setHovered(null)}
     >
-      <ambientLight intensity={theme === 'dark' ? 0.3 : 0.45} color="#d4d6ea" />
-      <hemisphereLight args={['#8f9ee0', '#3a2d28', theme === 'dark' ? 0.25 : 0.35]} />
-      <directionalLight position={[9, 10, 10]} color="#ffd9b8" intensity={theme === 'dark' ? 0.6 : 1.3} castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-12} shadow-camera-right={12} shadow-camera-top={14} shadow-camera-bottom={-12} shadow-camera-far={60} />
+      <ambientLight intensity={theme === 'dark' ? 0.4 : 0.45} color={theme === 'dark' ? '#aab4e8' : '#d4d6ea'} />
+      <hemisphereLight args={['#8f9ee0', '#3a2d28', theme === 'dark' ? 0.35 : 0.35]} />
+      {/* at night: haze over the far city, and warm floodlights washing the tower from the street */}
+      {theme === 'dark' && <fog attach="fog" args={['#141c44', 46, 66]} />}
+      {theme === 'dark' && <pointLight position={[3, 0.6, 7]} color="#ffbf80" intensity={18} distance={16} decay={1.4} />}
+      {theme === 'dark' && <pointLight position={[8, 0.6, 1]} color="#ffbf80" intensity={12} distance={14} decay={1.4} />}
+      <directionalLight position={[9, 10, 10]} color={theme === 'dark' ? '#c4d0ff' : '#ffd9b8'} intensity={theme === 'dark' ? 0.75 : 1.3} castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-12} shadow-camera-right={12} shadow-camera-top={14} shadow-camera-bottom={-12} shadow-camera-far={60} />
       <Environment resolution={64}>
         <Lightformer form="rect" intensity={0.8} position={[0, 8, 4]} rotation-x={Math.PI / 2} scale={[10, 4, 1]} color="#9fb0ff" />
         <Lightformer form="rect" intensity={1.2} position={[6, 1, 8]} scale={[10, 2, 1]} color="#ffb48a" />
