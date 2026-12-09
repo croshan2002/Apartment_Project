@@ -834,6 +834,59 @@ const SOLID = {
   onClick: (e) => e.stopPropagation(),
 }
 
+/* the lift lobby outside the main door: enclosed on every side, so opening the door shows a
+   finished corridor (lift, floor number, warm downlights) rather than the city through gaps */
+const LOBBY_DEPTH = 2.4
+function Lobby({ W, D }) {
+  const x0 = -0.05
+  const x1 = Math.min(W, 6)
+  const L = x1 - x0
+  const cx = (x0 + x1) / 2
+  const z1 = D + LOBBY_DEPTH
+  const cz = D + LOBBY_DEPTH / 2
+  const floorMap = useMemo(() => tiled(tiles('grey'), L, LOBBY_DEPTH, 1.2), [L])
+  const liftX = Math.min(x1 - 1.0, 3.6)
+  const wall = '#e4ddd1'
+  return (
+    <group>
+      <mesh rotation-x={-Math.PI / 2} position={[cx, 0.001, cz]} receiveShadow>
+        <planeGeometry args={[L, LOBBY_DEPTH]} />
+        <meshStandardMaterial map={floorMap} roughness={0.35} />
+      </mesh>
+      <mesh rotation-x={Math.PI / 2} position={[cx, WALL_H, cz]} {...SOLID}>
+        <planeGeometry args={[L, LOBBY_DEPTH]} />
+        <meshStandardMaterial color="#f6f3ee" roughness={1} />
+      </mesh>
+      {/* back wall and both ends */}
+      <B p={[cx, WALL_H / 2, z1 + 0.05]} s={[L + 0.2, WALL_H, 0.1]} c={wall} {...SOLID} />
+      <B p={[x0 - 0.05, WALL_H / 2, cz]} s={[0.1, WALL_H, LOBBY_DEPTH + 0.2]} c={wall} {...SOLID} />
+      <B p={[x1 + 0.05, WALL_H / 2, cz]} s={[0.1, WALL_H, LOBBY_DEPTH + 0.2]} c={wall} {...SOLID} />
+      <B p={[cx, 0.045, z1 - 0.012]} s={[L, 0.09, 0.025]} c="#8a8178" shadow={false} />
+      {/* the lift: brushed steel doors in a stone surround, with the floor display above */}
+      <B p={[liftX, 1.2, z1 - 0.02]} s={[1.5, 2.4, 0.04]} c="#cfc6b8" r={0.5} shadow={false} />
+      <B p={[liftX - 0.26, 1.05, z1 - 0.045]} s={[0.5, 2.1, 0.02]} c="#b9bcc0" m={0.9} r={0.28} shadow={false} />
+      <B p={[liftX + 0.26, 1.05, z1 - 0.045]} s={[0.5, 2.1, 0.02]} c="#b9bcc0" m={0.9} r={0.28} shadow={false} />
+      <mesh position={[liftX, 2.28, z1 - 0.045]}>
+        <planeGeometry args={[0.36, 0.12]} />
+        <meshBasicMaterial color="#ff9b3d" toneMapped={false} />
+      </mesh>
+      <B p={[liftX + 0.95, 1.1, z1 - 0.03]} s={[0.08, 0.16, 0.02]} c="#3b3b3d" m={0.6} r={0.4} shadow={false} />
+      <mesh position={[liftX + 0.95, 1.13, z1 - 0.042]}>
+        <circleGeometry args={[0.018, 12]} />
+        <meshBasicMaterial color="#9fd8ff" toneMapped={false} />
+      </mesh>
+      {/* downlights and the light they give */}
+      {[cx - L / 4, cx + L / 4].map((x, i) => (
+        <mesh key={i} position={[x, WALL_H - 0.003, cz]} rotation-x={Math.PI / 2}>
+          <circleGeometry args={[0.06, 16]} />
+          <meshBasicMaterial color="#fff1d8" toneMapped={false} />
+        </mesh>
+      ))}
+      <pointLight position={[cx, WALL_H - 0.3, cz]} intensity={3.2} distance={6} decay={1.6} color="#ffe2bd" />
+    </group>
+  )
+}
+
 function Shell({ layout, onFloor }) {
   const { W, D } = layout
   const { finish, night } = useInterior()
@@ -847,13 +900,7 @@ function Shell({ layout, onFloor }) {
         <planeGeometry args={[W + 0.2, D + 0.2]} />
         <meshStandardMaterial color="#cdbfae" />
       </mesh>
-      {/* the landing outside the main door */}
-      <mesh rotation-x={-Math.PI / 2} position={[2, 0, D + 1.2]} receiveShadow>
-        <planeGeometry args={[4, 2.4]} />
-        <meshStandardMaterial map={useMemo(() => tiled(tiles('grey'), 4, 2.4, 1.2), [])} roughness={0.4} />
-      </mesh>
-      <B p={[2, WALL_H / 2, D + 2.3]} s={[4, WALL_H, 0.1]} c="#c9c3b8" />
-      <B p={[3.4, 1.05, D + 2.24]} s={[1.0, 2.1, 0.02]} c="#8d7f6c" />
+      <Lobby W={W} D={D} />
       <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]} receiveShadow {...SOLID}>
         <planeGeometry args={[W + 0.2, D + 0.2]} />
         <meshStandardMaterial color="#fbfaf7" roughness={1} />
