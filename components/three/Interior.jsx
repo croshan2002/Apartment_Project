@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
 import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
@@ -10,7 +10,6 @@ import { BALCONY_DOOR_H, DOOR_H, WALL_H, WALL_T, colliders, layoutFor, paintRoom
 import LiveCity from './LiveCity'
 import { fabric, grain, marble, painting, panorama, plaster, tiled, tiles, view, woodFloor } from './textures'
 import { prefersReducedMotion } from '@/lib/store'
-import useSteady from '@/lib/useSteady'
 
 /*
   Visualize V2: a first-person walk through one flat.
@@ -1582,12 +1581,49 @@ function Walker({ layout, input, nav, onRoom, mapDot }) {
   return null
 }
 
+/* the label for whatever is under the mouse, and the pointer cursor over clickable things */
+function HoverLabel({ bus, lights, open, stage }) {
+  const hover = useSyncExternalStore(bus.sub, bus.get, bus.get)
+  useEffect(() => {
+    if (stage.current) stage.current.style.cursor = hover ? 'pointer' : 'grab'
+  }, [hover, stage])
+  const text = hover ? hover.label(hover.state ? lights[hover.state] !== false : !!open[hover.id]) : null
+  return (
+    <p className={`viz__hover ${hover ? 'is-on' : ''}`} aria-live="polite">
+      {text || ' '}
+    </p>
+  )
+}
+
 /* ---------- the viewer ---------- */
 
 export default function Interior({ type, title, subtitle, onClose, theme, floor = 8 }) {
   const layout = useMemo(() => layoutFor(type), [type])
   const [open, setOpen] = useState({})
-  const [hover, setHover] = useSteady(null)
+  // hover lives outside React state: moving the mouse over things updates only the label and
+  // cursor, never re-renders the 3D scene
+  const hoverBus = useMemo(() => {
+    let v = null
+    let t
+    const subs = new Set()
+    const apply = (x) => {
+      if (x === v) return
+      v = x
+      subs.forEach((f) => f())
+    }
+    return {
+      get: () => v,
+      sub: (f) => (subs.add(f), () => subs.delete(f)),
+      set: (next) => {
+        const n = typeof next === 'function' ? next(v) : next
+        clearTimeout(t)
+        if (n == null) t = setTimeout(() => apply(null), 220)
+        else apply(n)
+      },
+    }
+  }, [])
+  const setHover = hoverBus.set
+  const stage = useRef()
   const [room, setRoom] = useState(null)
   const [help, setHelp] = useState(true)
   const [finish, setFinish] = useState(DEFAULT_FINISH)
@@ -1755,7 +1791,6 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
   })
 
   const cur = layout.rooms.find((r) => r.id === room)
-  const hoverText = hover ? hover.label(hover.state ? lights[hover.state] !== false : !!open[hover.id]) : null
   const paintRoom = cur ? (cur.nook ? layout.rooms.find((r) => r.id === 'living') : cur) : layout.rooms.find((r) => r.id === 'living')
   const mapTop = Math.min(0, ...layout.rooms.map((r) => r.rect[1]))
   const places = [...layout.rooms.filter((r) => r.id === 'living'), ...layout.rooms.filter((r) => r.id !== 'hall' && r.id !== 'living')]
@@ -1778,7 +1813,8 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
       <div
         className="viz__stage"
         data-night={night ? '' : undefined}
-        style={{ cursor: hover ? 'pointer' : drag.current ? 'grabbing' : 'grab' }}
+        ref={stage}
+        style={{ cursor: 'grab' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -1834,9 +1870,7 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
           )}
         </Canvas>
 
-        <p className={`viz__hover ${hover ? 'is-on' : ''}`} aria-live="polite">
-          {hoverText || ' '}
-        </p>
+        <HoverLabel bus={hoverBus} lights={lights} open={open} stage={stage} />
         {cur && <p className="viz__room">{cur.name}</p>}
 
         {help && (
