@@ -20,14 +20,13 @@ export const metadata = {
 }
 
 export const viewport = {
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#eef0f2' },
-    { media: '(prefers-color-scheme: dark)', color: '#101114' },
-  ],
+  themeColor: '#eef0f2',
 }
 
-const themeScript = `(function(){var t;try{t=localStorage.getItem('parkline-theme')}catch(e){}
-if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+// light by default; dark only once someone picks it with the toggle (the key changed when the
+// default did, so an older saved choice doesn't override it)
+const themeScript = `(function(){var t;try{t=localStorage.getItem('parkline-theme-v2')}catch(e){}
+if(t!=='dark')t='light';
 document.documentElement.dataset.theme=t;})()`
 
 export default function RootLayout({ children }) {

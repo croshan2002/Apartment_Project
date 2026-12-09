@@ -15,7 +15,9 @@ export default function Experience() {
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
+    const t = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', COLOURS[t])
+    setTheme(t)
     setMounted(true)
     return initSmoothScroll()
   }, [])
@@ -24,7 +26,7 @@ export default function Experience() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
     document.documentElement.dataset.theme = next
     try {
-      localStorage.setItem('parkline-theme', next)
+      localStorage.setItem('parkline-theme-v2', next)
     } catch {
       /* private mode */
     }
