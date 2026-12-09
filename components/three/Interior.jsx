@@ -827,6 +827,13 @@ function wallFaces(layout, mats, s) {
   return [plus, minus, plus, plus, plus, plus]
 }
 
+/* walls, lintels and the ceiling catch the mouse, so things behind them can't be pointed at */
+const SOLID = {
+  onPointerOver: (e) => e.stopPropagation(),
+  onPointerMove: (e) => e.stopPropagation(),
+  onClick: (e) => e.stopPropagation(),
+}
+
 function Shell({ layout, onFloor }) {
   const { W, D } = layout
   const { finish, night } = useInterior()
@@ -847,7 +854,7 @@ function Shell({ layout, onFloor }) {
       </mesh>
       <B p={[2, WALL_H / 2, D + 2.3]} s={[4, WALL_H, 0.1]} c="#c9c3b8" />
       <B p={[3.4, 1.05, D + 2.24]} s={[1.0, 2.1, 0.02]} c="#8d7f6c" />
-      <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]} receiveShadow>
+      <mesh rotation-x={Math.PI / 2} position={[W / 2, WALL_H, D / 2]} receiveShadow {...SOLID}>
         <planeGeometry args={[W + 0.2, D + 0.2]} />
         <meshStandardMaterial color="#fbfaf7" roughness={1} />
       </mesh>
@@ -857,7 +864,7 @@ function Shell({ layout, onFloor }) {
         const pos = [(s.x0 + s.x1) / 2, WALL_H / 2, (s.z0 + s.z1) / 2]
         return (
           <group key={i}>
-            <mesh material={wallFaces(layout, mats, s)} position={pos} castShadow receiveShadow>
+            <mesh material={wallFaces(layout, mats, s)} position={pos} castShadow receiveShadow {...SOLID}>
               <boxGeometry args={along ? [len + WALL_T, WALL_H, WALL_T] : [WALL_T, WALL_H, len + WALL_T]} />
             </mesh>
             {/* skirting board on both faces */}
@@ -873,7 +880,7 @@ function Shell({ layout, onFloor }) {
         const y0 = s.y0 || DOOR_H
         const h = WALL_H - y0
         return (
-          <mesh key={`l${i}`} material={wallFaces(layout, mats, s)} position={[(s.x0 + s.x1) / 2, y0 + h / 2, (s.z0 + s.z1) / 2]} castShadow receiveShadow>
+          <mesh key={`l${i}`} material={wallFaces(layout, mats, s)} position={[(s.x0 + s.x1) / 2, y0 + h / 2, (s.z0 + s.z1) / 2]} castShadow receiveShadow {...SOLID}>
             <boxGeometry args={along ? [len, h, WALL_T] : [WALL_T, h, len]} />
           </mesh>
         )
@@ -940,6 +947,7 @@ function Slider({ d }) {
   const q = (b - a) / 4
   const h = BALCONY_DOOR_H
   const { isOpen, handlers } = useClickable(d.id, (o) => `${o ? 'Close' : 'Open'} the balcony door`)
+  const cur = useClickable('cur-bal', (o) => (o ? 'Open the balcony curtains' : 'Draw the balcony curtains'))
   const l = useRef()
   const r = useRef()
   useFrame((_, dt) => {
@@ -958,6 +966,15 @@ function Slider({ d }) {
       <group ref={r} position={[b - q * 1.5, 0, 0]}>
         <SlidePanel x={0} w={q + 0.02} h={h} z={0.025} handlers={handlers} />
         <B p={[-q / 2 + 0.06, 1.05, 0.06]} s={[0.025, 0.3, 0.03]} c="#c9b79c" m={0.8} r={0.3} shadow={false} />
+      </group>
+      {/* sheer curtains inside, on a rail at the ceiling */}
+      <group position={[(a + b) / 2, WALL_H - 0.06, 0]}>
+        <mesh position={[0, 0, 0.13]} rotation-z={Math.PI / 2}>
+          <cylinderGeometry args={[0.012, 0.012, b - a + 0.7, 8]} />
+          <meshStandardMaterial color="#8b8f95" metalness={0.8} roughness={0.3} />
+        </mesh>
+        <Curtain side={-1} len={b - a} h={WALL_H - 0.11} closed={cur.isOpen} breeze={isOpen} handlers={cur.handlers} c="#efe9df" />
+        <Curtain side={1} len={b - a} h={WALL_H - 0.11} closed={cur.isOpen} breeze={isOpen} handlers={cur.handlers} c="#efe9df" />
       </group>
       {/* track and head */}
       <B p={[(a + b) / 2, 0.01, 0]} s={[b - a, 0.02, WALL_T]} c="#3a3532" m={0.6} r={0.35} shadow={false} />
@@ -1544,11 +1561,15 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
   const coarse = useCoarsePointer()
 
   const nWin = layout.windows.length
-  const screens = Array.from({ length: nWin }, (_, i) => open[`cur-${i}`]).every(Boolean)
+  const keysOf = useCallback(
+    (kind) => [...Array.from({ length: nWin }, (_, i) => `${kind}-${i}`), ...(kind === 'cur' && layout.balcony ? ['cur-bal'] : [])],
+    [nWin, layout.balcony]
+  )
+  const screens = keysOf('cur').every((k) => open[k])
   const windowsOpen = Array.from({ length: nWin }, (_, i) => open[`win-${i}`]).every(Boolean)
   const setAll = useCallback(
-    (kind, v) => setOpen((o) => Array.from({ length: nWin }, (_, i) => `${kind}-${i}`).reduce((m, k) => ({ ...m, [k]: v }), { ...o })),
-    [nWin],
+    (kind, v) => setOpen((o) => keysOf(kind).reduce((m, k) => ({ ...m, [k]: v }), { ...o })),
+    [keysOf],
   )
   const pulse = useCallback(() => {
     shadowUntil.current = performance.now() + 1600
@@ -1815,7 +1836,7 @@ export default function Interior({ type, title, subtitle, onClose, theme, floor 
           <button className="viz__tool" aria-pressed={panel === 'lights'} onClick={() => setPanel((p) => (p === 'lights' ? null : 'lights'))}>
             <span aria-hidden="true">💡</span> <span className="viz__tooltext">Lights</span>
           </button>
-          <button className="viz__tool" aria-pressed={screens} title="Cover or uncover every window with its screen" onClick={() => setAll('cur', !screens)}>
+          <button className="viz__tool" aria-pressed={screens} title="Draw or open the curtains on every window and the balcony door" onClick={() => setAll('cur', !screens)}>
             <span aria-hidden="true">🪟</span> <span className="viz__tooltext">{screens ? 'Uncover' : 'Cover'} screens</span>
           </button>
           <button className="viz__tool" aria-pressed={windowsOpen} title="Open or close every window" onClick={() => setAll('win', !windowsOpen)}>
